@@ -1,7 +1,7 @@
 # cpulytics
 
-A tray application for Windows that watches what actually eats the CPU over a
-sliding window and quietly lowers the priority of whatever is hogging it, then
+A tray application for Windows, Linux and macOS that watches what actually eats the
+CPU over a sliding window and quietly lowers the priority of whatever is hogging it, then
 gives the priority back once the process calms down.
 
 It was written for a laptop that stutters when some background process decides to
@@ -38,7 +38,55 @@ below the work you are actually doing.
 - Settings live in a window with a hint and a tooltip per option, in seven
   languages, following the Windows light and dark theme. One instance only.
 
+The list describes Windows, where cpulytics comes from. The decisions are made by the
+same code everywhere, the next section says what differs elsewhere.
+
+## Linux and macOS
+
+| | Windows | Linux | macOS |
+|---|---|---|---|
+| Demotion steps | below normal, idle | nice 10, nice 19 | one step: the background policy |
+| Low power mark (`eco_qos`) | EcoQoS | not offered | part of the background policy |
+| Process table | `NtQuerySystemInformation` | `/proc` | libproc, your own processes only |
+| Foreground and fullscreen | any window | X11 and Xwayland windows | any window |
+| Settings and log | `%APPDATA%\cpulytics` | `~/.config/cpulytics` | `~/Library/Application Support/cpulytics` |
+| Autostart | `HKCU` Run key | XDG autostart entry | LaunchAgent |
+
+**Linux** needs GTK 3, the Ayatana AppIndicator library and a tray that shows
+indicators; GNOME has one with the AppIndicator extension. Download the binary, make
+it executable and allow it to raise priorities:
+
+```sh
+chmod +x cpulytics-*-linux-x64
+sudo setcap cap_sys_nice+ep cpulytics-*-linux-x64
+```
+
+Linux lets a user lower a priority but not raise it back. Without that right
+cpulytics could never undo a demotion, so it only watches, and the tray menu offers
+the command. The right belongs to the file: repeat it after replacing the binary.
+A native Wayland window cannot be asked for, so the foreground protection and the
+fullscreen immunity do not see it; put such a game on the `whitelist`.
+
+**macOS** 11 or newer, Apple silicon and Intel. Open the disk image and drag
+cpulytics to Applications. The app is not notarised, so the first start is blocked:
+allow it in System Settings, Privacy & Security, or remove the quarantine mark:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/cpulytics.app
+```
+
 ## Build
+
+On Linux and macOS it is one script, `scripts/build.sh`; it names the packages that
+are missing and `-h` lists its options:
+
+```sh
+./scripts/build.sh --test            # build, then run both test suites
+./scripts/build.sh --test --setcap   # linux: also grant CAP_SYS_NICE with sudo
+```
+
+The result is `build/linux-<arch>/cpulytics` or `build/macos/cpulytics.app`. The rest
+of this chapter is about Windows.
 
 One script builds everything: `scripts\build.ps1`. It finds the toolchain itself,
 compiles the resources with the matching resource compiler and, with `--test`, runs
@@ -150,8 +198,8 @@ Binaries land in `build\<arch>\`, which is in `.gitignore`. The version comes fr
 `git describe --tags --always --dirty` and is written into `build\<arch>\version.h`
 by the script, so there is no version file to bump by hand.
 
-The icon is generated, not a committed blob: `python tools/make_icon.py` redraws
-`res/cpulytics.ico` (16 to 256 px) from the code in that script.
+The icon is drawn by code: `python tools/make_icon.py` redraws `res/cpulytics.ico`
+(16 to 256 px), `res/cpulytics.png` for Linux and `res/cpulytics.icns` for macOS.
 
 ### When it fails
 
@@ -406,7 +454,7 @@ protection.
 burns a core, runs the real sampler and engine over the real process table, and
 checks that the child is demoted to below normal and restored to normal once it
 goes quiet. It also checks that an exited process leaves nothing behind in memory,
-that the icon resource is linked in every size, that EcoQoS survives a round trip,
+that on Windows the icon resource is linked in every size and EcoQoS survives a round trip,
 that the autostart entry can be written and removed, that the theme palette, the
 dpi and the efficiency core query answer, and that every interface string exists in
 every language.
@@ -414,14 +462,21 @@ every language.
 ## Releases
 
 Versions are git tags: `vMAJOR.MINOR` for features, `vMAJOR.MINOR.PATCH` for fixes.
-Pushing a tag runs `.github/workflows/release.yml`, which builds and tests all
-three architectures and publishes a release with `RELEASE_NOTES.md` as its body.
-The assets are the plain executables, one per architecture and named after it -
-`cpulytics-<tag>-windows-x64.exe`, `-x86.exe`, `-arm64.exe`. There is nothing to
-unpack: the binary carries its icon and manifest, needs no runtime and writes its
-settings to `%APPDATA%` on first run.
+Pushing a tag runs `.github/workflows/release.yml`, which builds and tests every
+system and publishes a release with `RELEASE_NOTES.md` as its body. The assets are
+named after the system and the architecture:
+
+- `cpulytics-<tag>-windows-x64.exe`, `-x86.exe`, `-arm64.exe`
+- `cpulytics-<tag>-linux-x64`, `-arm64`, for glibc 2.35 or newer
+- `cpulytics-<tag>-macos-universal.dmg`
+
+There is nothing to unpack: a binary carries its icon and writes its settings on
+first run. The Windows one needs no runtime either.
 
 ## What it can touch, and administrator rights
+
+This chapter is about Windows; what Linux needs is described
+[above](#linux-and-macos).
 
 Lowering a priority is `SetPriorityClass` on a handle opened with
 `PROCESS_SET_INFORMATION`. Windows grants that through the process DACL, which for
