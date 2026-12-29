@@ -1,3 +1,5 @@
+#include <windows.h>
+
 #include "sysinfo.h"
 
 #include <algorithm>
@@ -260,6 +262,10 @@ bool is_elevated() {
     CloseHandle(token);
     return ok;
 }
+
+bool can_restore() { return true; }
+
+bool last_denied() { return GetLastError() == ERROR_ACCESS_DENIED; }
 
 uint32_t priority_class(uint32_t pid) {
     Handle h(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));

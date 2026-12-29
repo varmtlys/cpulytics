@@ -1,6 +1,13 @@
 #include "i18n.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <CoreFoundation/CoreFoundation.h>
+#endif
+
+#include <cstdlib>
+#include <string>
 
 namespace cpulytics {
 namespace {
@@ -205,11 +212,62 @@ const wchar_t* const kText[S_COUNT][kLangCount] = {
     {L"System", L"Del sistema", L"Системная", L"跟随系统", L"システムに従う", L"시스템 설정", L"النظام"},
     {L"Dark", L"Oscuro", L"Тёмная", L"深色", L"ダーク", L"어두운", L"داكن"},
     {L"Light", L"Claro", L"Светлая", L"浅色", L"ライト", L"밝은", L"فاتح"},
+
+    // linux without CAP_SYS_NICE
+    {L"Allow restoring priorities...", L"Permitir restaurar prioridades...", L"Разрешить восстановление приоритетов...",
+     L"允许恢复优先级...", L"優先度の復元を許可...", L"우선순위 복원 허용...", L"السماح باستعادة الأولويات..."},
+    {L"Linux lets a program raise a priority back only with the CAP_SYS_NICE capability. Until cpulytics has it, it "
+     L"only watches and lowers nothing. Grant it once, then restart cpulytics:",
+     L"Linux solo permite a un programa volver a subir una prioridad con la capacidad CAP_SYS_NICE. Hasta tenerla, "
+     L"cpulytics solo observa y no baja nada. Concédela una vez y reinicia cpulytics:",
+     L"Linux позволяет программе поднять приоритет обратно только с правом CAP_SYS_NICE. Пока его нет, cpulytics "
+     L"только наблюдает и ничего не понижает. Выдайте его один раз и перезапустите cpulytics:",
+     L"Linux 只允许拥有 CAP_SYS_NICE 能力的程序把优先级调回。在获得它之前，cpulytics 只监视，不降低任何进程。"
+     L"授予一次后重启 cpulytics：",
+     L"Linux では CAP_SYS_NICE 権限を持つプログラムだけが優先度を元に戻せます。付与されるまで cpulytics は"
+     L"監視のみを行い、何も下げません。一度付与してから cpulytics を再起動してください:",
+     L"Linux에서는 CAP_SYS_NICE 권한이 있는 프로그램만 우선순위를 다시 올릴 수 있습니다. 권한이 생길 때까지 "
+     L"cpulytics는 감시만 하고 아무것도 낮추지 않습니다. 한 번 부여한 뒤 cpulytics를 다시 시작하세요:",
+     L"لا يسمح Linux لبرنامج بإعادة رفع الأولوية إلا بصلاحية CAP_SYS_NICE. وإلى أن يحصل عليها cpulytics يكتفي "
+     L"بالمراقبة ولا يخفض شيئاً. امنحها مرة واحدة ثم أعد تشغيل cpulytics:"},
 };
 
 int g_lang = kEn;
 
+#ifndef _WIN32
+// Two letter code of the user's language: the first preferred language on macOS,
+// where apps started from the Finder get no LANG, the locale variables elsewhere.
+std::string system_language() {
+#ifdef __APPLE__
+    std::string code;
+    if (CFArrayRef langs = CFLocaleCopyPreferredLanguages()) {
+        if (CFArrayGetCount(langs) > 0) {
+            char buf[16] = {};
+            if (CFStringGetCString((CFStringRef)CFArrayGetValueAtIndex(langs, 0), buf, sizeof(buf),
+                                   kCFStringEncodingUTF8))
+                code = buf;
+        }
+        CFRelease(langs);
+    }
+    if (!code.empty()) return code.substr(0, 2);
+#endif
+    for (const char* var : {"LC_ALL", "LC_MESSAGES", "LANG"}) {
+        const char* v = std::getenv(var);
+        if (v && *v) return std::string(v).substr(0, 2);
+    }
+    return "en";
+}
+
+int from_code(const std::string& two) {
+    const char* const codes[] = {"en", "es", "ru", "zh", "ja", "ko", "ar"};
+    for (int i = 0; i < kLangCount; ++i)
+        if (two == codes[i]) return i;
+    return kEn;
+}
+#endif
+
 int from_system() {
+#ifdef _WIN32
     switch (PRIMARYLANGID(GetUserDefaultUILanguage())) {
         case LANG_SPANISH: return kEs;
         case LANG_RUSSIAN: return kRu;
@@ -219,6 +277,9 @@ int from_system() {
         case LANG_ARABIC: return kAr;
         default: return kEn;
     }
+#else
+    return from_code(system_language());
+#endif
 }
 
 }  // namespace

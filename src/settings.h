@@ -4,6 +4,8 @@
 
 #include "config.h"
 
+// The windows settings and about windows (settings_win.cpp). Linux and macos have
+// their own next to their tray, built from the same field table (fields.h).
 namespace cpulytics {
 
 // Shows the settings window and pumps messages until it closes, so the sampling

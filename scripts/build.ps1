@@ -157,8 +157,10 @@ if (Get-Command git -ErrorAction SilentlyContinue) {
 Set-Content -Encoding utf8 (Join-Path $build 'version.h') "#pragma once`n#define CPULYTICS_VERSION `"$version`"`n"
 Write-Host "cpulytics $version ($Arch)"
 
-$src = Get-ChildItem (Join-Path $root 'src\*.cpp') | ForEach-Object { $_.FullName }
-$engineSrc = $src | Where-Object { $_ -notmatch 'tray\.cpp$' }
+# Files named *_linux / *_mac belong to the other systems (scripts/build.sh).
+$src = Get-ChildItem (Join-Path $root 'src\*.cpp') | Where-Object { $_.Name -notmatch '_(linux|mac)\.' } |
+       ForEach-Object { $_.FullName }
+$engineSrc = $src | Where-Object { $_ -notmatch 'tray_win\.cpp$' }
 $useMsvc = [bool](Get-Command cl -ErrorAction SilentlyContinue)
 
 # A mingw install is one directory holding g++, gcc and windres together. Whatever

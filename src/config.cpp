@@ -1,7 +1,5 @@
 #include "config.h"
 
-#include <windows.h>
-
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
@@ -13,11 +11,24 @@
 namespace cpulytics {
 namespace {
 
+// Where each system keeps per user settings: %APPDATA%, the XDG config home, and
+// Application Support.
 std::wstring dir() {
+#ifdef _WIN32
     wchar_t buf[MAX_PATH];
     DWORD n = GetEnvironmentVariableW(L"APPDATA", buf, MAX_PATH);
     if (n == 0 || n >= MAX_PATH) return L".";
     return std::wstring(buf) + L"\\cpulytics";
+#else
+    const char* home = std::getenv("HOME");
+    if (!home || !*home) return L".";
+#ifdef __APPLE__
+    return widen(home) + L"/Library/Application Support/cpulytics";
+#else
+    const char* xdg = std::getenv("XDG_CONFIG_HOME");
+    return (xdg && *xdg == '/' ? widen(xdg) : widen(home) + L"/.config") + L"/cpulytics";
+#endif
+#endif
 }
 
 std::string trim(const std::string& s) {
@@ -57,7 +68,13 @@ void clamp_to(T& v, T lo, T hi) {
 
 }  // namespace
 
-std::wstring Config::path() { return dir() + L"\\config.ini"; }
+std::wstring Config::path() {
+#ifdef _WIN32
+    return dir() + L"\\config.ini";
+#else
+    return dir() + L"/config.ini";
+#endif
+}
 
 void Config::sanitize() {
     clamp_to(sample_interval_ms, 250, 60000);
@@ -77,7 +94,7 @@ void Config::sanitize() {
 
 Config Config::load() {
     Config c;
-    const std::filesystem::path file(path());
+    const std::filesystem::path file = fs_path(path());
     std::ifstream in(file);
     if (!in) {
         c.save();
@@ -128,8 +145,9 @@ Config Config::load() {
 }
 
 bool Config::save() const {
-    CreateDirectoryW(dir().c_str(), nullptr);
-    const std::filesystem::path file(path());
+    std::error_code ec;
+    std::filesystem::create_directories(fs_path(dir()), ec);
+    const std::filesystem::path file = fs_path(path());
     std::ofstream out(file, std::ios::trunc);
     if (!out) return false;
 
@@ -143,7 +161,7 @@ bool Config::save() const {
         << "[cpulytics]\n\n"
         << "; master switch, also toggled from the tray menu\n"
         << "enabled = " << (enabled ? "true" : "false") << "\n"
-        << "; start with windows: this writes the HKCU Run value, no admin needed\n"
+        << "; start at logon, for this user only, no admin needed\n"
         << "autostart = " << (autostart ? "true" : "false") << "\n\n"
         << "; how often the process table is sampled, milliseconds\n"
         << "sample_interval_ms = " << sample_interval_ms << "\n"
