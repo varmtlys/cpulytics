@@ -224,11 +224,15 @@ bool can_restore() { return true; }
 
 bool last_denied() { return g_errno == EPERM || g_errno == EACCES; }
 
+// Not getpriority(PRIO_DARWIN_PROCESS): the kernel answers that one for the
+// caller, whatever pid it was asked about. The process flags tell the truth. This
+// is the flag setpriority sets on another process; one that went to the background
+// by itself has a flag of its own, which we neither set nor clear.
 uint32_t priority_class(uint32_t pid) {
-    errno = 0;
-    const int v = getpriority(PRIO_DARWIN_PROCESS, (id_t)pid);
-    if (v == -1 && errno) return 0;
-    return v ? kBackground : kNormal;  // reads back as 0 or 1, not as PRIO_DARWIN_BG
+    constexpr uint32_t kExtDarwinBg = 0x10000;  // PROC_FLAG_EXT_DARWINBG, not in the public headers
+    proc_bsdinfo info{};
+    if (proc_pidinfo((int)pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != (int)sizeof(info)) return 0;
+    return info.pbi_flags & kExtDarwinBg ? kBackground : kNormal;
 }
 
 uint32_t class_for_step(uint32_t orig, int step) { return step > 0 ? kBackground : orig; }
