@@ -228,12 +228,13 @@ void App::recover_state() {
     uint64_t created = 0;
     while (in >> pid >> created >> orig) held.push_back({pid, created, orig, 1});
     in.close();
+
+    // The file goes only once the process table is there to act on, otherwise a
+    // failed sample would lose track of what is still lowered.
+    std::vector<ProcInfo> procs;
+    if (!held.empty() && !sampler_.sample(procs)) return;
     std::error_code ec;
     std::filesystem::remove(p, ec);
-    if (held.empty()) return;
-
-    std::vector<ProcInfo> procs;
-    if (!sampler_.sample(procs)) return;
     int n = 0;
     for (const Held& h : held) {
         for (const ProcInfo& proc : procs) {
