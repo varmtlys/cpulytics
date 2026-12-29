@@ -1,21 +1,30 @@
-"""Draws res/cpulytics.ico: the tray icon and the icon of the executable.
+"""Draws the icon of every platform from one piece of code: res/cpulytics.ico for
+windows, res/cpulytics.png for the linux tray and windows, res/cpulytics.icns for
+the macos bundle.
 
-The image is a cpu package with three load bars. Everything is rasterised here so
+The image is a green leaf. Everything is rasterised here so
 the icon can be regenerated instead of being an opaque binary in the repository.
 
     python tools/make_icon.py
 """
 
+import functools
 import os
 import struct
 import zlib
 
 SS = 4  # supersampling per axis
 
-BODY = (0x22, 0x2E, 0x3C)  # dark slate
-EDGE = (0x3F, 0xB8, 0xAF)  # teal
-PIN = (0x9A, 0xB0, 0xC4)   # grey blue
-BARS = ((0x29, 0x34, (0x3F, 0xB8, 0xAF)), (0x455, 0x50, (0xF7, 0xC5, 0x59)), (0x62, 0x66, (0xFF, 0x6B, 0x5B)))
+LEAF = (0x2F, 0xB8, 0x62)  # mid green, readable on a light and on a dark taskbar
+VEIN = (0x12, 0x5C, 0x33)  # dark green
+
+# The leaf on a 32 unit grid: two cubic curves, tip at the top right.
+CURVES = (((9.5, 22.5), (8, 13.5), (13.5, 9), (23, 9)),
+          ((23, 9), (23, 18.5), (18.5, 23.5), (11.5, 21.5)))
+STEM = ((8.3, 24.2), (12, 20.3))
+RIB = ((11.6, 20.7), (18, 14))
+LINE_R = 0.85
+CENTER, SPAN = (15.3, 16.9), 17.0  # the part of the grid that fills the icon
 
 # Sizes stored in the file. The two large ones are PNG compressed, which is what
 # every icon since vista does: a 256 px bitmap entry alone would be 256 KB.
@@ -23,29 +32,36 @@ SIZES = [16, 24, 32, 48, 64, 128, 256]
 PNG_FROM = 128
 
 
-def rounded(x, y, x0, y0, x1, y1, r):
-    if x < x0 or x > x1 or y < y0 or y > y1:
-        return False
-    cx = min(max(x, x0 + r), x1 - r)
-    cy = min(max(y, y0 + r), y1 - r)
-    return (x - cx) ** 2 + (y - cy) ** 2 <= r * r
+def bezier(p, t):
+    u = 1 - t
+    k = (u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t)
+    return tuple(sum(w * q[i] for w, q in zip(k, p)) for i in (0, 1))
+
+
+OUTLINE = [bezier(c, i / 48) for c in CURVES for i in range(49)]
+
+
+@functools.lru_cache(maxsize=None)
+def crossings(y):
+    """Where the outline crosses a scanline; every sample of a row shares it."""
+    return [x0 + (y - y0) * (x1 - x0) / (y1 - y0)
+            for (x0, y0), (x1, y1) in zip(OUTLINE, OUTLINE[1:] + OUTLINE[:1]) if (y0 > y) != (y1 > y)]
+
+
+def on_line(line, x, y):
+    (x0, y0), (x1, y1) = line
+    dx, dy = x1 - x0, y1 - y0
+    t = min(max(((x - x0) * dx + (y - y0) * dy) / (dx * dx + dy * dy), 0), 1)
+    return (x - x0 - t * dx) ** 2 + (y - y0 - t * dy) ** 2 <= LINE_R ** 2
 
 
 def sample(x, y):
     """Colour at normalised coordinates, alpha 0 outside the icon."""
-    for i in range(3):  # pins on all four sides
-        p = 0.30 + i * 0.20
-        if (0.08 <= x <= 0.20 or 0.80 <= x <= 0.92) and p - 0.045 <= y <= p + 0.045:
-            return PIN + (255,)
-        if (0.08 <= y <= 0.20 or 0.80 <= y <= 0.92) and p - 0.045 <= x <= p + 0.045:
-            return PIN + (255,)
-    if rounded(x, y, 0.16, 0.16, 0.84, 0.84, 0.10):
-        if not rounded(x, y, 0.20, 0.20, 0.80, 0.80, 0.075):
-            return EDGE + (255,)
-        for bx, h, col in ((0.29, 0.34, BARS[0][2]), (0.455, 0.50, BARS[1][2]), (0.62, 0.66, BARS[2][2])):
-            if bx <= x <= bx + 0.09 and (0.72 - h) <= y <= 0.72:
-                return col + (255,)
-        return BODY + (255,)
+    x, y = CENTER[0] + (x - 0.5) * SPAN, CENTER[1] + (y - 0.5) * SPAN
+    if on_line(RIB, x, y):
+        return VEIN + (255,)
+    if on_line(STEM, x, y) or sum(c > x for c in crossings(y)) % 2:
+        return LEAF + (255,)
     return (0, 0, 0, 0)
 
 
@@ -96,10 +112,23 @@ def png_entry(rows, n):
             chunk(b'IEND', b''))
 
 
+# macos icon types that hold a PNG, by pixel size.
+ICNS_TYPES = [(16, b'icp4'), (32, b'icp5'), (64, b'icp6'), (128, b'ic07'), (256, b'ic08'), (512, b'ic09')]
+
+
+def write(name, data):
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'res', name)
+    with open(path, 'wb') as f:
+        f.write(data)
+    print('%s: %d bytes' % (path, len(data)))
+
+
 def main():
+    rendered = {n: render(n) for n in sorted(set(SIZES) | {n for n, _ in ICNS_TYPES})}
+
     images = []
     for n in SIZES:
-        rows = render(n)
+        rows = rendered[n]
         images.append((n, png_entry(rows, n) if n >= PNG_FROM else bitmap_entry(rows, n)))
 
     out = bytearray(struct.pack('<HHH', 0, 1, len(images)))  # ICONDIR, type 1 = icon
@@ -110,10 +139,13 @@ def main():
     for _, blob in images:
         out += blob
 
-    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'res', 'cpulytics.ico')
-    with open(path, 'wb') as f:
-        f.write(bytes(out))
-    print('%s: %d bytes, sizes %s' % (path, len(out), ', '.join(str(n) for n in SIZES)))
+    write('cpulytics.ico', bytes(out))
+    write('cpulytics.png', png_entry(rendered[256], 256))
+
+    # icns: a header, then one (type, length, png) record per size.
+    body = b''.join(t + struct.pack('>I', 8 + len(png)) + png
+                    for t, png in ((t, png_entry(rendered[n], n)) for n, t in ICNS_TYPES))
+    write('cpulytics.icns', b'icns' + struct.pack('>I', 8 + len(body)) + body)
 
 
 if __name__ == '__main__':
