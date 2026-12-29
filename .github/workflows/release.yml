@@ -1,7 +1,7 @@
 name: release
 
 # Pushing a version tag is the whole release procedure: vMAJOR.MINOR for features,
-# vMAJOR.MINOR.PATCH for fixes. The binary carries the tag as its version.
+# vMAJOR.MINOR.PATCH for fixes. The binaries carry the tag as their version.
 on:
   push:
     tags: ['v*']
@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -49,14 +49,84 @@ jobs:
             Copy-Item "build\$arch\cpulytics.exe" "dist\cpulytics-$tag-windows-$arch.exe"
           }
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows
+          path: dist/*
+
+  linux:
+    strategy:
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-22.04
+          - arch: arm64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install the development packages
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libgtk-3-dev libayatana-appindicator3-dev libx11-dev libcap2-bin
+
+      - name: Build and test
+        run: sh scripts/build.sh --test --setcap
+
+      # A plain binary too: the icon is embedded, gtk and the indicator library
+      # come from the system.
+      - name: Name the binary
+        run: |
+          mkdir -p dist
+          cp build/linux-${{ matrix.arch }}/cpulytics dist/cpulytics-${{ github.ref_name }}-linux-${{ matrix.arch }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux-${{ matrix.arch }}
+          path: dist/*
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build and test
+        run: sh scripts/build.sh --test
+
+      # An .app is a folder, so it needs a container; a disk image is the one a
+      # mac opens by itself, and the user drags the app into Applications.
+      - name: Make the disk image
+        run: |
+          mkdir -p dist stage
+          cp -R build/macos/cpulytics.app stage/
+          ln -s /Applications stage/Applications
+          hdiutil create -volname cpulytics -srcfolder stage -ov -format UDZO \
+            dist/cpulytics-${{ github.ref_name }}-macos-universal.dmg
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos
+          path: dist/*
+
+  publish:
+    needs: [windows, linux, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+
       - name: Publish
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = '${{ github.ref_name }}'
-          $files = 'x64', 'x86', 'arm64' | ForEach-Object { "dist\cpulytics-$tag-windows-$_.exe" }
-          $ghArgs = @('release', 'create', $tag) + $files + @('--title', $tag)
-          if (Test-Path RELEASE_NOTES.md) { $ghArgs += @('--notes-file', 'RELEASE_NOTES.md') }
-          else { $ghArgs += '--generate-notes' }
-          gh @ghArgs
+          tag='${{ github.ref_name }}'
+          if [ -f RELEASE_NOTES.md ]; then notes="--notes-file RELEASE_NOTES.md"; else notes="--generate-notes"; fi
+          gh release create "$tag" dist/* --title "$tag" $notes
