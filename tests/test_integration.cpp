@@ -125,10 +125,11 @@ bool spawn(Child& c) {
 }
 #endif
 
-// Samples until pred() says stop or the deadline passes. Returns the actions seen.
-std::vector<Action> pump(Engine& eng, sys::Sampler& sampler, const Config& cfg, int seconds,
-                         bool (*stop)(const std::vector<Action>&)) {
-    std::vector<Action> seen;
+// Samples until this very process gets an action of this kind, false when the
+// deadline passes first. Other busy processes are acted on as well meanwhile, and
+// what happens to them must not end the wait.
+bool pump(Engine& eng, sys::Sampler& sampler, const Config& cfg, int seconds, uint32_t pid, ActionKind kind) {
+    bool seen = false;
     std::vector<ProcInfo> procs;
     const uint64_t deadline = now_ms() + (uint64_t)seconds * 1000;
     while (now_ms() < deadline) {
@@ -141,11 +142,11 @@ std::vector<Action> pump(Engine& eng, sys::Sampler& sampler, const Config& cfg, 
                 continue;
             }
             eng.applied(a.pid, a.to_step, orig);
-            seen.push_back(a);
+            if (a.pid == pid && a.kind == kind) seen = true;
         }
-        if (stop && stop(seen)) break;
+        if (seen) return true;
     }
-    return seen;
+    return false;
 }
 
 // The test drives the real engine over the real process table, so it can demote
@@ -153,18 +154,6 @@ std::vector<Action> pump(Engine& eng, sys::Sampler& sampler, const Config& cfg, 
 void restore_everything(Engine& eng) {
     for (const Held& h : eng.modified()) sys::apply_step(h.pid, h.orig_class, 0);
     eng.forget_all();
-}
-
-bool saw_demote(const std::vector<Action>& v) {
-    for (const Action& a : v)
-        if (a.kind == ActionKind::Demote) return true;
-    return false;
-}
-
-bool saw_restore(const std::vector<Action>& v) {
-    for (const Action& a : v)
-        if (a.kind == ActionKind::Restore) return true;
-    return false;
 }
 
 void test_sampler_sees_this_process() {
@@ -380,11 +369,7 @@ void test_hog_is_demoted_then_restored() {
     Engine eng(cfg);
     sys::Sampler sampler;
 
-    auto acts = pump(eng, sampler, cfg, kBurnSeconds + 10, saw_demote);
-    bool demoted_child = false;
-    for (const Action& a : acts)
-        if (a.kind == ActionKind::Demote && a.pid == pid) demoted_child = true;
-    CHECK(demoted_child);
+    CHECK(pump(eng, sampler, cfg, kBurnSeconds + 10, pid, ActionKind::Demote));
     CHECK(sys::priority_class(pid) == sys::class_for_step(orig, 1));
     CHECK(eng.modified().size() >= 1);
 
@@ -399,11 +384,7 @@ void test_hog_is_demoted_then_restored() {
 
     // The child stops burning by itself; the window average decays and the
     // priority has to come back on its own.
-    auto back = pump(eng, sampler, cfg, kBurnSeconds + 25, saw_restore);
-    bool restored_child = false;
-    for (const Action& a : back)
-        if (a.kind == ActionKind::Restore && a.pid == pid) restored_child = true;
-    CHECK(restored_child);
+    CHECK(pump(eng, sampler, cfg, kBurnSeconds + 25, pid, ActionKind::Restore));
     CHECK(sys::priority_class(pid) == orig);
     for (const Held& h : eng.modified()) CHECK(h.pid != pid);  // the child is not held any more
     restore_everything(eng);
