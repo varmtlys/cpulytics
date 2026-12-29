@@ -58,6 +58,8 @@ enum Str {
     S_ABOUT, S_ABOUT_TAGLINE, S_ABOUT_LICENSE, S_CLOSE,
     // theme picker
     S_THEME, S_THEME_SYSTEM, S_THEME_DARK, S_THEME_LIGHT,
+    // linux without CAP_SYS_NICE
+    S_MENU_SETCAP, S_SETCAP_TEXT,
     S_COUNT
 };
 

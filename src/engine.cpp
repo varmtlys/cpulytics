@@ -186,9 +186,13 @@ uint32_t Engine::orig_class(uint32_t pid) const {
 
 void Engine::forget_all() {
     for (auto& kv : procs_) {
-        kv.second.step = 0;
-        kv.second.orig_class = 0;
-        kv.second.calm_since = 0;
+        Track& t = kv.second;
+        // A restore is a change like any other: without starting the cooldown the
+        // very next sample would demote the same process again.
+        if (t.step > 0 && !t.hist.empty()) t.last_action = t.hist.back().t;
+        t.step = 0;
+        t.orig_class = 0;
+        t.calm_since = 0;
     }
 }
 

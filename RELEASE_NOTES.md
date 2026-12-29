@@ -1,23 +1,23 @@
-v0.7.1
+v0.8
+
+Features
+
+cpulytics runs on Linux and macOS. The decisions, the settings and the seven languages are the same code as on Windows, the tray, the settings window and the notifications are native to each system. Both versions are new: their test suites run on every build, but their windows have seen little real use yet.
+
+On Linux a demotion is nice 10, then nice 19, for every thread of the process. Raising a priority back needs `CAP_SYS_NICE` (`sudo setcap cap_sys_nice+ep <binary>`); without it cpulytics only watches and the tray menu shows the command. It needs GTK 3 and the Ayatana AppIndicator library. The foreground protection and the fullscreen immunity see X11 and Xwayland windows, not native Wayland ones.
+
+On macOS a demotion is the background policy of the system, one step, which also moves the work to the efficiency cores of Apple silicon. The disk image is universal and needs macOS 11 or newer. The app is not notarised: allow the first start in System Settings, Privacy & Security.
+
+The icon is a green leaf now.
 
 Fixes
 
-The tray tooltip, the tray menu rows and the log line are built as strings of any length now. They were formatted into fixed size buffers, and an executable with a long enough name wrote past the end of them.
+"Restore all now" is no longer undone by the next sample. A process that was still busy was demoted again within seconds, now the usual `action_cooldown_seconds` pause applies first.
 
-A maximised window no longer counts as fullscreen. With an auto-hidden taskbar a maximised window covers the whole monitor exactly, so every browser or editor that was ever maximised became immune to demotion for the rest of its life, as if it were a game.
-
-A process that already sits at idle is no longer announced again on every cooldown. The step is still counted, but a change that leaves the priority class where it was produces neither a log line nor a balloon.
-
-The log size cap counts what the file already holds when the app starts. Before, every start counted from zero and the file could grow to twice `log_max_kb`.
-
-A decimal setting such as `demote_percent` is rounded to tenths as a whole in the settings window: 7.96 read as 7.10 before, now it reads 8.0.
-
-Improvements
-
-`--all` in the build script no longer prints the complaint of `vcvarsall.bat` about a `vswhere.exe` it cannot find on the PATH; the build was never affected by it.
+The list of processes held by a run that was killed is dropped only after the process table was read. A failed read at startup lost the list and left those processes at a lowered priority.
 
 Docs
 
-The readme lists the `theme` setting in the settings table and gives the toolchain folder `%LOCALAPPDATA%\cpulytics\toolchain` its lost backslash.
+The readme describes installing, building and the differences on Linux and macOS.
 
-Full Changelog: v0.7...v0.7.1
+Full Changelog: v0.7.1...v0.8

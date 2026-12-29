@@ -1,19 +1,30 @@
-// End to end test against the real Windows process table: this binary starts a
-// copy of itself that burns a core, then runs the real sampler and the real
-// engine over it and checks that the child is actually demoted and, once it goes
-// quiet, actually restored.
+// End to end test against the real process table: this binary starts a copy of
+// itself that burns a core, then runs the real sampler and the real engine over
+// it and checks that the child is actually demoted and, once it goes quiet,
+// actually restored. The same file runs on windows, linux and macos; what only
+// exists on one of them is guarded.
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
+#include <chrono>
 #include <cstdio>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "config.h"
 #include "i18n.h"
 #include "engine.h"
 #include "sysinfo.h"
-#include "theme.h"
 #include "util.h"
+#ifdef _WIN32
+#include "theme.h"
+#endif
 
 using namespace cpulytics;
 
@@ -31,13 +42,23 @@ int g_failed = 0;
 
 constexpr int kBurnSeconds = 10;
 
+void sleep_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+
+uint32_t self_pid() {
+#ifdef _WIN32
+    return GetCurrentProcessId();
+#else
+    return (uint32_t)getpid();
+#endif
+}
+
 void burn() {
     const uint64_t until = now_ms() + kBurnSeconds * 1000;
     volatile double x = 1.0;
     while (now_ms() < until) {
         for (int i = 0; i < 100000; ++i) x = x * 1.000001 + 0.5;
     }
-    Sleep(120000);  // stay alive and idle until the parent kills us
+    sleep_ms(120000);  // stay alive and idle until the parent kills us
 }
 
 Config test_config() {
@@ -56,15 +77,19 @@ Config test_config() {
     return c;
 }
 
+#ifdef _WIN32
 struct Child {
     PROCESS_INFORMATION pi{};
-    ~Child() {
-        if (pi.hProcess) {
-            TerminateProcess(pi.hProcess, 0);
-            CloseHandle(pi.hProcess);
-            CloseHandle(pi.hThread);
-        }
+    uint32_t pid() const { return pi.dwProcessId; }
+    void kill() {
+        if (!pi.hProcess) return;
+        TerminateProcess(pi.hProcess, 0);
+        WaitForSingleObject(pi.hProcess, 5000);
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+        pi = {};
     }
+    ~Child() { kill(); }
 };
 
 bool spawn(Child& c) {
@@ -75,6 +100,30 @@ bool spawn(Child& c) {
     si.cb = sizeof(si);
     return CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &c.pi) != 0;
 }
+#else
+struct Child {
+    pid_t id = 0;
+    uint32_t pid() const { return (uint32_t)id; }
+    void kill() {
+        if (id <= 0) return;
+        ::kill(id, SIGKILL);
+        waitpid(id, nullptr, 0);
+        id = 0;
+    }
+    ~Child() { kill(); }
+};
+
+// A fork is the same program already: no path to find, no arguments to pass.
+bool spawn(Child& c) {
+    std::fflush(stdout);
+    c.id = fork();
+    if (c.id == 0) {
+        burn();
+        _exit(0);
+    }
+    return c.id > 0;
+}
+#endif
 
 // Samples until pred() says stop or the deadline passes. Returns the actions seen.
 std::vector<Action> pump(Engine& eng, sys::Sampler& sampler, const Config& cfg, int seconds,
@@ -83,7 +132,7 @@ std::vector<Action> pump(Engine& eng, sys::Sampler& sampler, const Config& cfg, 
     std::vector<ProcInfo> procs;
     const uint64_t deadline = now_ms() + (uint64_t)seconds * 1000;
     while (now_ms() < deadline) {
-        Sleep((DWORD)cfg.sample_interval_ms);
+        sleep_ms(cfg.sample_interval_ms);
         if (!sampler.sample(procs)) continue;
         for (const Action& a : eng.update(now_ms(), procs, 0)) {
             const uint32_t orig = a.from_step > 0 ? eng.orig_class(a.pid) : sys::priority_class(a.pid);
@@ -124,7 +173,7 @@ void test_sampler_sees_this_process() {
     CHECK(s.sample(procs));
     CHECK(procs.size() > 10);
 
-    const uint32_t self = GetCurrentProcessId();
+    const uint32_t self = self_pid();
     bool found_self = false, found_critical = false;
     for (const ProcInfo& p : procs) {
         if (p.pid == self) {
@@ -132,12 +181,22 @@ void test_sampler_sees_this_process() {
             CHECK(p.critical);  // we never manage ourselves
             CHECK(!p.name.empty());
         }
+        // One process every session depends on, per system.
+#ifdef _WIN32
         if (lower(p.name) == L"csrss.exe" || lower(p.name) == L"lsass.exe") found_critical = p.critical;
+#else
+        if (p.pid == 1) found_critical = p.critical;
+#endif
     }
     CHECK(found_self);
+#ifdef __APPLE__
+    (void)found_critical;  // launchd belongs to root, an unprivileged sampler does not see it
+#else
     CHECK(found_critical);
+#endif
 }
 
+#ifdef _WIN32
 void test_priority_ladder() {
     CHECK(sys::class_for_step(NORMAL_PRIORITY_CLASS, 1) == BELOW_NORMAL_PRIORITY_CLASS);
     CHECK(sys::class_for_step(NORMAL_PRIORITY_CLASS, 2) == IDLE_PRIORITY_CLASS);
@@ -149,7 +208,20 @@ void test_priority_ladder() {
     CHECK(sys::priority_class(GetCurrentProcessId()) != 0);
     CHECK(sys::apply_step(0xFFFFFF00u, NORMAL_PRIORITY_CLASS, 1) == false);  // no such process
 }
+#endif
 
+// The same rules on every system, in terms of the opaque level: step 0 is the
+// original, the ladder ends somewhere, and a missing process cannot be changed.
+void test_level_ladder_everywhere() {
+    const uint32_t orig = sys::priority_class(self_pid());
+    CHECK(orig != 0);
+    CHECK(sys::class_for_step(orig, 0) == orig);
+    CHECK(sys::class_for_step(orig, 2) == sys::class_for_step(orig, 9));
+    CHECK(std::wstring(sys::class_name(sys::class_for_step(orig, 1))) != L"unknown");
+    CHECK(!sys::apply_step(0x7FFFFF00u, orig, 1));
+}
+
+#ifdef _WIN32
 // The icon is linked in as resource 1, which is what both the tray and explorer
 // read; a build that forgot the resource script would still run, only iconless.
 void test_icon_resource_is_linked() {
@@ -168,6 +240,8 @@ void test_icon_resource_is_linked() {
         DestroyIcon(h);
     }
 }
+
+#endif
 
 // A missing row in the string table would silently fall back to nothing, so every
 // id is checked in every language.
@@ -200,8 +274,10 @@ void test_every_string_is_translated() {
     CHECK(std::wstring(tr(S_L_AUTOSTART)) == L"Start with Windows");
     CHECK(std::wstring(tr(S_ABOUT)) == L"About");
     CHECK(std::wstring(tr(S_THEME)) == L"Theme");
+    CHECK(std::wstring(tr(S_MENU_SETCAP)) == L"Allow restoring priorities...");
 }
 
+#ifdef _WIN32
 // EcoQoS is a windows 11 / 10 21H1 feature; on anything older it simply cannot be
 // set, and that must not be reported as a working one.
 void test_eco_qos_round_trip() {
@@ -223,6 +299,7 @@ void test_eco_qos_round_trip() {
     CHECK(sys::priority_class(self) == NORMAL_PRIORITY_CLASS);
     CHECK(!sys::eco_qos(self));
 }
+#endif
 
 // A hybrid cpu reports more than one efficiency class; a homogeneous one reports
 // the same class for every core. Either answer is fine, an exception is not.
@@ -232,6 +309,7 @@ void test_efficiency_core_detection() {
     std::printf("note: efficiency cores %s on this machine\n", hybrid ? "found" : "not found");
 }
 
+#ifdef _WIN32
 void test_theme_palette_and_dpi() {
     theme::init_process();  // must be safe to call even where uxtheme has no dark mode
     const auto& p = theme::palette();
@@ -263,8 +341,10 @@ void test_theme_palette_and_dpi() {
     }
 }
 
-// The real Run key, but under a value name of our own, so a real autostart entry
-// is never touched by the test.
+#endif
+
+// The real autostart place (Run key, XDG autostart, LaunchAgents), but under a
+// name of our own, so a real autostart entry is never touched by the test.
 void test_autostart_round_trip() {
     const wchar_t* name = L"cpulytics-test";
     CHECK(!sys::autostart_enabled(name));
@@ -277,10 +357,12 @@ void test_autostart_round_trip() {
     CHECK(!sys::autostart_enabled(name));
     CHECK(sys::set_autostart(false, name));  // removing a missing entry is not a failure
 
+#ifdef _WIN32
     wchar_t left[512] = {};
     DWORD size = sizeof(left);
     CHECK(RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", name,
                        RRF_RT_REG_SZ, nullptr, left, &size) != ERROR_SUCCESS);
+#endif
 }
 
 void test_hog_is_demoted_then_restored() {
@@ -290,8 +372,9 @@ void test_hog_is_demoted_then_restored() {
         ++g_failed;
         return;
     }
-    const uint32_t pid = child.pi.dwProcessId;
-    CHECK(sys::priority_class(pid) == NORMAL_PRIORITY_CLASS);
+    const uint32_t pid = child.pid();
+    const uint32_t orig = sys::priority_class(pid);
+    CHECK(orig != 0);
 
     Config cfg = test_config();
     Engine eng(cfg);
@@ -302,8 +385,17 @@ void test_hog_is_demoted_then_restored() {
     for (const Action& a : acts)
         if (a.kind == ActionKind::Demote && a.pid == pid) demoted_child = true;
     CHECK(demoted_child);
-    CHECK(sys::priority_class(pid) == BELOW_NORMAL_PRIORITY_CLASS);
+    CHECK(sys::priority_class(pid) == sys::class_for_step(orig, 1));
     CHECK(eng.modified().size() >= 1);
+
+    // Linux without CAP_SYS_NICE can lower a priority but never raise it again,
+    // which is exactly why the app itself refuses to demote there.
+    if (!sys::can_restore()) {
+        std::printf("note: no right to restore a priority here, the restore half is skipped\n");
+        child.kill();
+        eng.forget_all();
+        return;
+    }
 
     // The child stops burning by itself; the window average decays and the
     // priority has to come back on its own.
@@ -312,7 +404,7 @@ void test_hog_is_demoted_then_restored() {
     for (const Action& a : back)
         if (a.kind == ActionKind::Restore && a.pid == pid) restored_child = true;
     CHECK(restored_child);
-    CHECK(sys::priority_class(pid) == NORMAL_PRIORITY_CLASS);
+    CHECK(sys::priority_class(pid) == orig);
     for (const Held& h : eng.modified()) CHECK(h.pid != pid);  // the child is not held any more
     restore_everything(eng);
 }
@@ -320,7 +412,7 @@ void test_hog_is_demoted_then_restored() {
 void test_exited_process_leaves_no_trace() {
     Child child;
     if (!spawn(child)) return;
-    const uint32_t pid = child.pi.dwProcessId;
+    const uint32_t pid = child.pid();
 
     Config cfg = test_config();
     Engine eng(cfg);
@@ -328,19 +420,17 @@ void test_exited_process_leaves_no_trace() {
     std::vector<ProcInfo> procs;
     sampler.sample(procs);
     eng.update(now_ms(), procs, 0);
-    const size_t with_child = eng.tracked();
 
-    TerminateProcess(child.pi.hProcess, 0);
-    WaitForSingleObject(child.pi.hProcess, 5000);
-    Sleep(300);
+    child.kill();
+    sleep_ms(300);
 
     sampler.sample(procs);
     eng.update(now_ms(), procs, 0);
     bool still_there = false;
     for (const Usage& u : eng.top(4096))
         if (u.pid == pid) still_there = true;
+    // Other processes come and go meanwhile, so only the child is asserted on.
     CHECK(!still_there);
-    CHECK(eng.tracked() <= with_child);
     restore_everything(eng);
 }
 
@@ -355,13 +445,16 @@ int main(int argc, char** argv) {
     }
 
     test_sampler_sees_this_process();
+    test_level_ladder_everywhere();
+    test_every_string_is_translated();
+    test_efficiency_core_detection();
+    test_autostart_round_trip();
+#ifdef _WIN32
     test_priority_ladder();
     test_icon_resource_is_linked();
-    test_every_string_is_translated();
     test_eco_qos_round_trip();
-    test_efficiency_core_detection();
     test_theme_palette_and_dpi();
-    test_autostart_round_trip();
+#endif
     test_hog_is_demoted_then_restored();
     test_exited_process_leaves_no_trace();
 

@@ -7,7 +7,7 @@ on:
     branches: [dev, main]
 
 jobs:
-  build:
+  windows:
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0  # build.ps1 takes the version from git describe
+          fetch-depth: 0  # the build scripts take the version from git describe
 
       - uses: ilammy/msvc-dev-cmd@v1
         with:
@@ -34,5 +34,49 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: cpulytics-${{ matrix.arch }}-${{ github.sha }}
+          name: cpulytics-windows-${{ matrix.arch }}-${{ github.sha }}
           path: build/${{ matrix.arch }}/cpulytics.exe
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-22.04
+          - arch: arm64
+            runner: ubuntu-22.04-arm
+    # 22.04 on purpose: the binary then runs on every distribution with glibc 2.35
+    # or newer, not only on the latest ones.
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install the development packages
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libgtk-3-dev libayatana-appindicator3-dev libx11-dev libcap2-bin
+
+      # --setcap gives the test CAP_SYS_NICE, so the restore half runs too.
+      - name: Build and test
+        run: sh scripts/build.sh --test --setcap
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cpulytics-linux-${{ matrix.arch }}-${{ github.sha }}
+          path: build/linux-${{ matrix.arch }}/cpulytics
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build and test
+        run: sh scripts/build.sh --test
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cpulytics-macos-${{ github.sha }}
+          path: build/macos/cpulytics.app

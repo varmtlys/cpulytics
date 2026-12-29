@@ -207,6 +207,17 @@ void test_lowering_the_cap_restores_immediately() {
     CHECK(s.eng.top(1)[0].step == 0);
 }
 
+void test_restore_all_is_not_undone_by_the_next_sample() {
+    Sim s(base_config());
+    s.add(1000, L"hog.exe");
+    s.run(40, {50.0});
+    CHECK(s.eng.top(1)[0].step == 2);
+
+    s.eng.forget_all();  // "Restore all now", while the hog keeps burning
+    CHECK(s.run(4, {50.0}).empty());
+    CHECK(!s.run(3, {50.0}).empty());  // the 5 s cooldown is over
+}
+
 void test_dead_processes_are_forgotten() {
     Sim s(base_config());
     s.add(1000, L"hog.exe");
@@ -273,6 +284,7 @@ int main() {
     test_fullscreen_app_is_immune_by_default();
     test_fullscreen_app_can_be_demoted_when_allowed();
     test_lowering_the_cap_restores_immediately();
+    test_restore_all_is_not_undone_by_the_next_sample();
     test_dead_processes_are_forgotten();
     test_recycled_pid_starts_from_scratch();
     test_disabled_engine_does_nothing();
