@@ -148,8 +148,7 @@ bool Config::save() const {
     std::error_code ec;
     std::filesystem::create_directories(fs_path(dir()), ec);
     const std::filesystem::path file = fs_path(path());
-    std::ofstream out(file, std::ios::trunc);
-    if (!out) return false;
+    std::ostringstream out;
 
     std::string wl;
     for (size_t i = 0; i < whitelist.size(); ++i) {
@@ -206,7 +205,7 @@ bool Config::save() const {
         << "language = " << narrow(language) << "\n"
         << "; interface theme: system (follows windows), dark, light\n"
         << "theme = " << narrow(theme) << "\n";
-    return out.good();
+    return replace_file(file, out.str());
 }
 
 }  // namespace cpulytics

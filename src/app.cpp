@@ -119,9 +119,10 @@ void Core::save_state() {
         std::filesystem::remove(p, ec);
         return;
     }
-    std::ofstream out(p, std::ios::trunc);
-    if (!out) return;
-    for (const Held& h : held) out << h.pid << " " << h.create_time << " " << h.orig_class << "\n";
+    std::string text;
+    for (const Held& h : held)
+        text += std::to_string(h.pid) + " " + std::to_string(h.create_time) + " " + std::to_string(h.orig_class) + "\n";
+    if (!replace_file(p, text)) log_.write(L"could not write state.txt");
 }
 
 // Runs once at startup: whatever the previous instance was still holding when it

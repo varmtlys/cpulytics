@@ -185,6 +185,24 @@ void test_sampler_sees_this_process() {
 #endif
 }
 
+void test_replace_file() {
+    const std::filesystem::path p = std::filesystem::temp_directory_path() /
+                                    ("cpulytics-test-" + std::to_string(self_pid()) + ".txt");
+    std::filesystem::path tmp = p;
+    tmp += ".tmp";
+    const auto content = [&p] {
+        std::ifstream in(p);
+        std::string s;
+        std::getline(in, s);
+        return s;
+    };
+    CHECK(replace_file(p, "first\n") && content() == "first");
+    CHECK(replace_file(p, "second\n") && content() == "second");
+    CHECK(!std::filesystem::exists(tmp));
+    CHECK(!replace_file(p / "no" / "such" / "folder", "x"));
+    std::filesystem::remove(p);
+}
+
 #ifdef _WIN32
 void test_priority_ladder() {
     CHECK(sys::class_for_step(NORMAL_PRIORITY_CLASS, 1) == BELOW_NORMAL_PRIORITY_CLASS);
@@ -426,6 +444,7 @@ int main(int argc, char** argv) {
     }
 
     test_sampler_sees_this_process();
+    test_replace_file();
     test_level_ladder_everywhere();
     test_every_string_is_translated();
     test_efficiency_core_detection();
