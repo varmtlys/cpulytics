@@ -122,6 +122,7 @@ bool Sampler::sample(std::vector<ProcInfo>& out) {
 
         ProcInfo pi;
         pi.pid = (uint32_t)(uintptr_t)p->UniqueProcessId;
+        pi.parent = (uint32_t)(uintptr_t)p->InheritedFromUniqueProcessId;
         pi.create_time = (uint64_t)p->CreateTime.QuadPart;
         pi.cpu_time = (uint64_t)p->KernelTime.QuadPart + (uint64_t)p->UserTime.QuadPart;
         pi.age_ms = now_ft > pi.create_time ? (now_ft - pi.create_time) / 10000 : 0;
@@ -143,6 +144,16 @@ bool Sampler::sample(std::vector<ProcInfo>& out) {
         offset += p->NextEntryOffset;
     }
     return !out.empty();
+}
+
+CpuTimes cpu_times() {
+    FILETIME idle, kernel, user;
+    if (!GetSystemTimes(&idle, &kernel, &user)) return {};
+    const auto ticks = [](const FILETIME& f) { return ((uint64_t)f.dwHighDateTime << 32) | f.dwLowDateTime; };
+    CpuTimes c;
+    c.total = ticks(kernel) + ticks(user);  // the kernel time includes the idle time
+    c.busy = c.total - ticks(idle);
+    return c;
 }
 
 uint32_t foreground_pid() {

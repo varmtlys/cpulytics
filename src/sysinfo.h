@@ -21,6 +21,9 @@ private:
     std::vector<char> buf_;
 };
 
+// Processor time of the whole machine since boot, zeros when it cannot be read.
+CpuTimes cpu_times();
+
 uint32_t foreground_pid();
 
 // Pid of the app whose window covers a whole monitor (a fullscreen game or player),

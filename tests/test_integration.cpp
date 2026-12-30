@@ -185,6 +185,34 @@ void test_sampler_sees_this_process() {
 #endif
 }
 
+void test_machine_load_is_read() {
+    const CpuTimes a = sys::cpu_times();
+    sleep_ms(500);
+    const CpuTimes b = sys::cpu_times();
+    CHECK(a.total > 0 && b.total > a.total);
+    CHECK(b.busy >= a.busy && b.busy - a.busy <= b.total - a.total);
+}
+
+// The child runs the same program and names us as its parent, which is all the
+// foreground protection needs to see a program as a whole.
+void test_child_is_seen_as_part_of_the_program() {
+    Child child;
+    if (!spawn(child)) return;
+    sys::Sampler s;
+    std::vector<ProcInfo> procs;
+    CHECK(s.sample(procs));
+    const ProcInfo *me = nullptr, *it = nullptr;
+    for (const ProcInfo& p : procs) {
+        if (p.pid == self_pid()) me = &p;
+        if (p.pid == child.pid()) it = &p;
+    }
+    CHECK(me && it);
+    if (!me || !it) return;
+    CHECK(it->parent == me->pid);
+    CHECK(it->name == me->name && it->app == me->app);
+    CHECK(me->age_ms >= it->age_ms);
+}
+
 void test_replace_file() {
     const std::filesystem::path p = std::filesystem::temp_directory_path() /
                                     ("cpulytics-test-" + std::to_string(self_pid()) + ".txt");
@@ -444,6 +472,8 @@ int main(int argc, char** argv) {
     }
 
     test_sampler_sees_this_process();
+    test_machine_load_is_read();
+    test_child_is_seen_as_part_of_the_program();
     test_replace_file();
     test_level_ladder_everywhere();
     test_every_string_is_translated();

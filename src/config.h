@@ -15,6 +15,9 @@ struct Config {
     // thresholds, percent of total CPU capacity (all cores = 100%)
     double demote_percent = 20.0;
     double restore_percent = 8.0;    // hysteresis: must be well below demote_percent
+    // demote only while the whole machine is at least this busy, 0 = always. Half is
+    // where a cpu with two threads per core has every physical core taken.
+    double min_load_percent = 50.0;
 
     // timing
     int startup_grace_seconds = 60;  // ignore the burst right after a process starts
@@ -29,7 +32,7 @@ struct Config {
     // behaviour
     bool enabled = true;             // master switch, toggled from the tray menu
     bool autostart = false;          // run at logon, kept in the HKCU Run key
-    bool protect_foreground = true;  // never demote the process owning the foreground window
+    bool protect_foreground = true;  // never demote the program owning the foreground window
     bool eco_qos = false;            // also mark demoted processes as low power
     bool notifications = true;       // balloon on every change
     bool restore_on_exit = true;     // put every touched process back on shutdown

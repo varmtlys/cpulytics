@@ -18,8 +18,17 @@ struct ProcInfo {
     uint64_t cpu_time = 0;     // kernel + user, 100 ns ticks, monotonic per process
     uint64_t age_ms = 0;       // time since the process was created
     std::wstring name;         // executable name
+    uint32_t parent = 0;       // pid that started it, possibly long gone and reused
+    std::wstring app;          // program it is part of, when the name does not tell; empty = name
     bool critical = false;     // never touched at all
     bool system = false;       // touched gently: at most system_max_steps
+};
+
+// Processor time of the whole machine since boot, all cores together, in any unit.
+// total 0 means unknown.
+struct CpuTimes {
+    uint64_t busy = 0;
+    uint64_t total = 0;
 };
 
 enum class ActionKind { Demote, Restore };
@@ -60,9 +69,11 @@ public:
     const Config& config() const { return cfg_; }
 
     // Feeds one sample of the whole process table. now is a monotonic millisecond
-    // clock, foreground_pid may be 0. Returns the changes the host should apply.
+    // clock, foreground_pid may be 0. Without cpu the load of the machine is unknown
+    // and min_load_percent does not hold anything back. Returns the changes the host
+    // should apply.
     std::vector<Action> update(uint64_t now, const std::vector<ProcInfo>& procs, uint32_t foreground_pid,
-                               uint32_t fullscreen_pid = 0);
+                               uint32_t fullscreen_pid = 0, const CpuTimes& cpu = {});
 
     // Host feedback. orig_class is remembered on the first successful demotion so
     // the process can be put back exactly where it was.
@@ -90,6 +101,8 @@ private:
         uint64_t create_time = 0;
         std::deque<Point> hist;
         std::wstring name;
+        std::wstring app;
+        uint32_t parent = 0;
         bool system = false;
         bool critical = false;
         bool fullscreen = false;  // seen owning a fullscreen window at least once
@@ -106,9 +119,16 @@ private:
     int max_steps_for(const Track& t) const;
     bool whitelisted(const std::wstring& name) const;
     double window_percent(const Track& t) const;
+    uint32_t app_root(uint32_t pid) const;
+    bool machine_is_busy(uint64_t now, const CpuTimes& cpu);
 
     Config cfg_;
     unsigned cpus_ = 1;
+    struct Load {
+        uint64_t t;
+        CpuTimes cpu;
+    };
+    std::deque<Load> load_;
     std::unordered_map<uint32_t, Track> procs_;
 };
 

@@ -16,6 +16,7 @@ std::vector<Field> fields_of(Config& c) {
         {S_L_MINHIST, S_H_MINHIST, Kind::Int, &c.min_history_seconds, L"5 - 7200", L"120"},
         {S_L_DEMOTE, S_H_DEMOTE, Kind::Real, &c.demote_percent, L"1 - 100", L"20"},
         {S_L_RESTORE, S_H_RESTORE, Kind::Real, &c.restore_percent, L"0 - 99.5", L"8"},
+        {S_L_LOAD, S_H_LOAD, Kind::Real, &c.min_load_percent, L"0 - 100", L"50"},
         {S_L_GRACE, S_H_GRACE, Kind::Int, &c.startup_grace_seconds, L"0 - 3600", L"60"},
         {S_L_COOLDOWN, S_H_COOLDOWN, Kind::Int, &c.action_cooldown_seconds, L"1 - 3600", L"60"},
         {S_L_CALM, S_H_CALM, Kind::Int, &c.restore_after_seconds, L"1 - 7200", L"120"},
@@ -33,7 +34,7 @@ std::vector<Field> fields_of(Config& c) {
 #ifdef _WIN32
     // EcoQoS can only move work to efficient cores where there are any. Other
     // systems have no such flag, so there the row does not exist at all.
-    v.insert(v.begin() + 13, Field{S_L_ECO, S_H_ECO, Kind::Bool, &c.eco_qos, nullptr, nullptr,
+    v.insert(v.begin() + 14, Field{S_L_ECO, S_H_ECO, Kind::Bool, &c.eco_qos, nullptr, nullptr,
                                    sys::has_efficiency_cores(), S_H_ECO_NO_CORES});
 #endif
     return v;

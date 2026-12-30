@@ -60,6 +60,9 @@ enum Str {
     S_THEME, S_THEME_SYSTEM, S_THEME_DARK, S_THEME_LIGHT,
     // linux without CAP_SYS_NICE
     S_MENU_SETCAP, S_SETCAP_TEXT,
+    S_L_LOAD, S_H_LOAD,
+    // priority levels, for the balloon
+    S_LEVEL_IDLE, S_LEVEL_BELOW, S_LEVEL_NORMAL, S_LEVEL_ABOVE, S_LEVEL_HIGH, S_LEVEL_BACKGROUND,
     S_COUNT
 };
 
