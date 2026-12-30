@@ -29,10 +29,14 @@ below the work you are actually doing.
 - Can additionally mark a demoted process as **low power** (EcoQoS, `eco_qos`):
   Windows stops boosting for it and puts it on efficient cores where the cpu has
   them. Off by default, and cleared together with the priority on restore.
+- Acts only when it **matters**: while the cpu has room for everyone, a priority
+  changes nothing, so nobody is demoted until the whole machine is at least half busy
+  (`min_load_percent`).
+- Leaves the **program you are working in** alone, all of it: a browser owns its
+  window with one process and does the work in dozens of children.
 - **Restores** the original priority class - the one the process had before
   cpulytics ever saw it - once the window average drops below the calm threshold and
-  stays there. The process you are working in right now (foreground window) is
-  restored immediately.
+  stays there. The program you switch to is restored immediately.
 - Shows a balloon on every change, keeps a size capped log, and puts everything back
   when it exits.
 - Settings live in a window with a hint and a tooltip per option, in seven
@@ -254,6 +258,7 @@ first run - edit it by hand and pick "Reload settings file" in the tray menu.
 | `min_history_seconds` | 120 | 5 - window | data needed before anything is decided |
 | `demote_percent` | 20 | 1 - 100 | window average that triggers a demotion |
 | `restore_percent` | 8 | 0 - demote | window average that earns a step back |
+| `min_load_percent` | 50 | 0 - 100 | demote only while the whole machine is this busy, 0 = always |
 | `startup_grace_seconds` | 60 | 0 - 3600 | how long a fresh process is immune |
 | `action_cooldown_seconds` | 60 | 1 - 3600 | minimum gap between two changes of one process |
 | `restore_after_seconds` | 120 | 1 - 7200 | how long a process must stay calm to be restored |
@@ -261,7 +266,7 @@ first run - edit it by hand and pick "Reload settings file" in the tray menu.
 | `system_max_steps` | 1 | 0 - max_steps | the same cap for session 0 processes |
 | `fullscreen_max_steps` | 0 | 0 - max_steps | the same cap for fullscreen apps |
 | `eco_qos` | false | | also mark demoted processes as low power |
-| `protect_foreground` | true | | never demote the window you are using |
+| `protect_foreground` | true | | never demote the program you are using |
 | `notifications` | true | | balloon on every change |
 | `restore_on_exit` | true | | put everything back on shutdown |
 | `log_enabled` | true | | write `cpulytics.log` next to the config |
@@ -283,14 +288,15 @@ is 100%.
 
 A process is demoted one step when all of this holds: the window really holds
 `min_history_seconds` of data, the process is older than `startup_grace_seconds`,
-its average is at or above `demote_percent`, `action_cooldown_seconds` have passed
+its average is at or above `demote_percent`, the whole machine has been at least
+`min_load_percent` busy over the last ten seconds, `action_cooldown_seconds` have passed
 since the last change, it is not protected (critical, whitelisted, foreground), and
 its current step is below the cap that applies to it (`max_steps`,
 `system_max_steps` or `fullscreen_max_steps`).
 
 It gets a step back when the average stays at or below `restore_percent` for
-`restore_after_seconds`, and it gets everything back at once when it becomes the
-foreground window or when a cap is lowered below its current step.
+`restore_after_seconds`, and it gets everything back at once when its program comes
+to the foreground or when a cap is lowered below its current step.
 
 **`autostart`** - writes this executable into the per user
 `HKCU\...\CurrentVersion\Run` key, which is the same list the task manager startup
@@ -330,6 +336,14 @@ window. Lower is more aggressive.
 It must stay under `demote_percent`, and the gap between the two is the hysteresis
 that stops a process from flapping between levels; the loader forces at least half
 a percent of gap.
+
+**`min_load_percent`** - how busy the whole machine has to be, over the last ten
+seconds, before anything is demoted. A priority only decides who goes first when
+there is a queue for the cpu. While there is none, a demotion helps nobody. The
+averages are kept all the time, so once the machine gets busy the offender is demoted
+within seconds. The default of 50 is where a cpu with two threads per core has every
+physical core taken; 0 demotes regardless of the load. It does not give a priority
+back: that takes a calm process.
 
 ### Timing
 
@@ -379,10 +393,13 @@ efficiency class the machine is homogeneous, there is nowhere to move the work t
 and the checkbox is greyed out with that as its hint. On such a machine the flag is
 never applied even if the settings file says otherwise.
 
-**`protect_foreground`** - the process owning the foreground window is never
+**`protect_foreground`** - the program owning the foreground window is never
 demoted, and if it is already demoted it is put back to its original class at once,
 without waiting out `restore_after_seconds`. This is what guarantees cpulytics never
-slows down the thing you are looking at.
+slows down the thing you are looking at. The program is the process with the window
+plus its parents and children that run the same executable (on macOS, the same app
+bundle), so the tabs of a browser are covered. A different program it started is not:
+a build running in the terminal you are looking at is still managed.
 
 **`notifications`** - a balloon on every change, naming up to three processes and
 counting the rest. Turn it off for a completely silent app; the log still records
@@ -399,8 +416,9 @@ file.
 change with the old class, the new one and the average that caused it, and every
 process that refused with access denied. A step that changes nothing - the process
 already sat at idle - is counted but neither logged nor announced. If nothing is happening and you expect it
-to, this file is the answer: no `demote:` line means no process ever crossed
-`demote_percent` over the whole window, and therefore no balloon either.
+to, this file is the answer: no `demote:` line means no process crossed
+`demote_percent` over the whole window while the machine was busier than
+`min_load_percent`, and therefore no balloon either.
 
 **`language`** - `auto` follows the windows display language, or force one of
 `en`, `es`, `ru`, `zh`, `ja`, `ko`, `ar`. Arabic mirrors the settings window.
@@ -430,6 +448,7 @@ kernel and session critical processes (`csrss`, `wininit`, `services`, `lsass`,
 | Symptom | Knob |
 |---|---|
 | reacts too late to a process that has been eating the cpu for minutes | shorter `window_seconds`, lower `demote_percent` |
+| wants to act earlier, or even on an idle machine | lower `min_load_percent`, 0 = always |
 | demotes honest work like a build or an export | higher `demote_percent`, longer `startup_grace_seconds`, or the `whitelist` |
 | a game or a video stutters | keep `fullscreen_max_steps` at 0 and `protect_foreground` on |
 | a demoted process takes too long to come back | lower `restore_after_seconds`, higher `restore_percent` |
@@ -447,8 +466,8 @@ with no warranty.
 ## Tests
 
 `tests/test_engine.cpp` drives the decision logic on a synthetic clock: startup
-bursts, hysteresis, the system and fullscreen caps, recycled pids, foreground
-protection.
+bursts, hysteresis, the system and fullscreen caps, recycled pids, the load
+threshold, the protection of the whole foreground program.
 
 `tests/test_integration.cpp` is the real thing: it starts a copy of itself that
 burns a core, runs the real sampler and engine over the real process table, and
