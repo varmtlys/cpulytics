@@ -82,6 +82,7 @@ void Config::sanitize() {
     clamp_to(min_history_seconds, 5, window_seconds);
     clamp_to(demote_percent, 1.0, 100.0);
     clamp_to(restore_percent, 0.0, demote_percent - 0.5);
+    clamp_to(min_load_percent, 0.0, 100.0);
     clamp_to(startup_grace_seconds, 0, 3600);
     clamp_to(action_cooldown_seconds, 1, 3600);
     clamp_to(restore_after_seconds, 1, 7200);
@@ -114,6 +115,7 @@ Config Config::load() {
         else if (k == "min_history_seconds") c.min_history_seconds = as_int(v, c.min_history_seconds);
         else if (k == "demote_percent") c.demote_percent = as_double(v, c.demote_percent);
         else if (k == "restore_percent") c.restore_percent = as_double(v, c.restore_percent);
+        else if (k == "min_load_percent") c.min_load_percent = as_double(v, c.min_load_percent);
         else if (k == "startup_grace_seconds") c.startup_grace_seconds = as_int(v, c.startup_grace_seconds);
         else if (k == "action_cooldown_seconds") c.action_cooldown_seconds = as_int(v, c.action_cooldown_seconds);
         else if (k == "restore_after_seconds") c.restore_after_seconds = as_int(v, c.restore_after_seconds);
@@ -148,8 +150,7 @@ bool Config::save() const {
     std::error_code ec;
     std::filesystem::create_directories(fs_path(dir()), ec);
     const std::filesystem::path file = fs_path(path());
-    std::ofstream out(file, std::ios::trunc);
-    if (!out) return false;
+    std::ostringstream out;
 
     std::string wl;
     for (size_t i = 0; i < whitelist.size(); ++i) {
@@ -172,7 +173,9 @@ bool Config::save() const {
         << "; average CPU over the window that triggers a demotion, percent of all cores\n"
         << "demote_percent = " << demote_percent << "\n"
         << "; average CPU below which a demoted process is given a step back\n"
-        << "restore_percent = " << restore_percent << "\n\n"
+        << "restore_percent = " << restore_percent << "\n"
+        << "; demote only while the whole machine is at least this busy, percent, 0 = always\n"
+        << "min_load_percent = " << min_load_percent << "\n\n"
         << "; a process is left alone for this long after it starts, seconds (startup bursts)\n"
         << "startup_grace_seconds = " << startup_grace_seconds << "\n"
         << "; minimum gap between two changes of the same process, seconds\n"
@@ -185,7 +188,7 @@ bool Config::save() const {
         << "system_max_steps = " << system_max_steps << "\n"
         << "; same, for apps seen running fullscreen (games): 0 leaves them untouched\n"
         << "fullscreen_max_steps = " << fullscreen_max_steps << "\n\n"
-        << "; never demote the process that owns the foreground window\n"
+        << "; never demote the program that owns the foreground window, child processes included\n"
         << "protect_foreground = " << (protect_foreground ? "true" : "false") << "\n"
         << "; also mark demoted processes as low power (EcoQoS). Only has an effect\n"
         << "; on a cpu with efficiency cores, where it is also the only place it is offered\n"
@@ -202,11 +205,11 @@ bool Config::save() const {
         << "log_max_kb = " << log_max_kb << "\n\n"
         << "; comma separated executable names that are never touched\n"
         << "whitelist = " << wl << "\n\n"
-        << "; interface language: auto (follows windows), en, es, ru, zh, ja, ko, ar\n"
+        << "; interface language: auto (follows the system), en, es, ru, zh, ja, ko, ar\n"
         << "language = " << narrow(language) << "\n"
-        << "; interface theme: system (follows windows), dark, light\n"
+        << "; interface theme: system (follows the desktop), dark, light\n"
         << "theme = " << narrow(theme) << "\n";
-    return out.good();
+    return replace_file(file, out.str());
 }
 
 }  // namespace cpulytics

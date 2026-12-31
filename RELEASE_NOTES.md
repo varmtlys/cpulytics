@@ -1,23 +1,21 @@
-v0.8
+v0.9
 
 Features
 
-cpulytics runs on Linux and macOS. The decisions, the settings and the seven languages are the same code as on Windows, the tray, the settings window and the notifications are native to each system. Both versions are new: their test suites run on every build, but their windows have seen little real use yet.
+The whole program you are working in is protected, not only the process that owns the window. A browser does its work in child processes, and those were demoted while you were using it. Now parents and children running the same executable count as one program: none of them is demoted while it is in front, and all of them are restored at once when you switch to it. Other programs it started, such as a build in a terminal, are still managed.
 
-On Linux a demotion is nice 10, then nice 19, for every thread of the process. Raising a priority back needs `CAP_SYS_NICE` (`sudo setcap cap_sys_nice+ep <binary>`); without it cpulytics only watches and the tray menu shows the command. It needs GTK 3 and the Ayatana AppIndicator library. The foreground protection and the fullscreen immunity see X11 and Xwayland windows, not native Wayland ones.
+Nothing is demoted while the cpu has room for everyone. A priority only matters when processes compete for the cpu, so a demotion now also needs the whole machine to be at least `min_load_percent` busy over the last ten seconds. The averages are kept meanwhile, so once the machine gets busy the offender is demoted within seconds.
 
-On macOS a demotion is the background policy of the system, one step, which also moves the work to the efficiency cores of Apple silicon. The disk image is universal and needs macOS 11 or newer. The app is not notarised: allow the first start in System Settings, Privacy & Security.
+Improvements
 
-The icon is a green leaf now.
+The notifications name the priority levels in the language of the interface.
 
-Fixes
+`config.ini` and `state.txt` are replaced in one step, so a crash or a full disk in the middle of a save leaves the previous file instead of half of a new one.
 
-"Restore all now" is no longer undone by the next sample. A process that was still busy was demoted again within seconds, now the usual `action_cooldown_seconds` pause applies first.
+The build script refuses to run only when the running copy is the very exe it is about to replace, not for a cpulytics started from any other folder.
 
-The list of processes held by a run that was killed is dropped only after the process table was read. A failed read at startup lost the list and left those processes at a lowered priority.
+Upgrade notes
 
-Docs
+`min_load_percent` is new and defaults to 50, so cpulytics demotes less often than before. An existing `config.ini` works as it is; set `min_load_percent = 0` to demote regardless of the load, as v0.8 did.
 
-The readme describes installing, building and the differences on Linux and macOS.
-
-Full Changelog: v0.7.1...v0.8
+Full Changelog: v0.8...v0.9

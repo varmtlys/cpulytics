@@ -131,9 +131,9 @@ const wchar_t* const kText[S_COUNT][kLangCount] = {
 
     {L"Protect foreground", L"Proteger el primer plano", L"Защищать активное окно", L"保护前台窗口",
      L"前面のアプリを保護", L"전면 창 보호", L"حماية النافذة النشطة"},
-    {L"never demote the window you are using", L"nunca bajar la ventana que estás usando",
-     L"не понижать окно, в котором работаешь", L"绝不降级正在使用的窗口", L"使用中のウィンドウは下げない",
-     L"사용 중인 창은 낮추지 않음", L"لا تخفض النافذة التي تستخدمها"},
+    {L"never demote the program you are using", L"nunca bajar el programa que estás usando",
+     L"не понижать программу, в которой работаешь", L"绝不降级正在使用的程序", L"使用中のプログラムは下げない",
+     L"사용 중인 프로그램은 낮추지 않음", L"لا تخفض البرنامج الذي تستخدمه"},
 
     {L"Notifications", L"Notificaciones", L"Уведомления", L"通知", L"通知", L"알림", L"الإشعارات"},
     {L"balloon on every change", L"aviso en cada cambio", L"всплывающее окно при каждом изменении",
@@ -230,6 +230,22 @@ const wchar_t* const kText[S_COUNT][kLangCount] = {
      L"cpulytics는 감시만 하고 아무것도 낮추지 않습니다. 한 번 부여한 뒤 cpulytics를 다시 시작하세요:",
      L"لا يسمح Linux لبرنامج بإعادة رفع الأولوية إلا بصلاحية CAP_SYS_NICE. وإلى أن يحصل عليها cpulytics يكتفي "
      L"بالمراقبة ولا يخفض شيئاً. امنحها مرة واحدة ثم أعد تشغيل cpulytics:"},
+
+    {L"Only when CPU is above", L"Solo si la CPU supera", L"Только при загрузке от", L"仅当 CPU 超过",
+     L"CPU がこの値以上のときだけ", L"CPU가 이 값 이상일 때만", L"فقط عندما يتجاوز المعالج"},
+    {L"% load of the whole machine, 0 = always", L"% de carga de todo el equipo, 0 = siempre",
+     L"% загрузки всего процессора, 0 - всегда", L"整机负载百分比，0 表示始终", L"マシン全体の負荷 %、0 なら常に",
+     L"전체 시스템 부하 %, 0이면 항상", L"% من حمل الجهاز كله، 0 يعني دائماً"},
+
+    // priority levels
+    {L"idle", L"inactiva", L"низкий", L"空闲", L"アイドル", L"유휴", L"خامل"},
+    {L"below normal", L"inferior a la normal", L"ниже среднего", L"低于正常", L"通常以下", L"보통 이하",
+     L"أقل من العادي"},
+    {L"normal", L"normal", L"обычный", L"正常", L"通常", L"보통", L"عادي"},
+    {L"above normal", L"superior a la normal", L"выше среднего", L"高于正常", L"通常以上", L"보통 이상",
+     L"أعلى من العادي"},
+    {L"high", L"alta", L"высокий", L"高", L"高", L"높음", L"عالٍ"},
+    {L"background", L"segundo plano", L"фоновый", L"后台", L"バックグラウンド", L"백그라운드", L"في الخلفية"},
 };
 
 int g_lang = kEn;

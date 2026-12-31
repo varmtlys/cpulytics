@@ -400,7 +400,9 @@ function Build-Exe($outName, $sources, $gui) {
 }
 
 # A running copy holds its own exe open, and the linker error for that is cryptic.
-if (Get-Process cpulytics -ErrorAction SilentlyContinue) {
+# One started from another folder is in nobody's way. An elevated one hides its path.
+$exe = Join-Path $build 'cpulytics.exe'
+if (Get-Process cpulytics -ErrorAction SilentlyContinue | Where-Object { -not $_.Path -or $_.Path -eq $exe }) {
     throw "cpulytics is running and holds build\$Arch\cpulytics.exe open. Exit it from the tray menu, or: taskkill /F /IM cpulytics.exe"
 }
 

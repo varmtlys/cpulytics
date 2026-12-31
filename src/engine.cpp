@@ -50,8 +50,47 @@ double Engine::window_percent(const Track& t) const {
     return 100.0 * busy_ms / ((double)dt * (double)cpus_);
 }
 
+// The topmost process of the same program above this one. A browser owns its window
+// with one process and does the work in dozens of children, all of them share a root.
+// Only the same program counts: a terminal is the parent of every build started in
+// it, and the desktop shell of nearly everything.
+uint32_t Engine::app_root(uint32_t pid) const {
+    // Either sign is enough: some children are renamed, others are sandboxed and
+    // do not let anyone see their executable.
+    const auto same_program = [](const Track& a, const Track& b) {
+        return a.name == b.name || (!a.app.empty() && a.app == b.app);
+    };
+    auto it = procs_.find(pid);
+    if (it == procs_.end()) return 0;
+    for (int depth = 0; depth < 32; ++depth) {  // recycled pids could form a loop
+        auto up = procs_.find(it->second.parent);
+        // A parent younger than its child is another process with a recycled pid.
+        if (up == procs_.end() || up == it || !same_program(up->second, it->second) ||
+            up->second.age_ms < it->second.age_ms)
+            break;
+        it = up;
+    }
+    return it->first;
+}
+
+// A priority only decides who goes first when there is a queue. The load is taken
+// over a few seconds, so neither one spike nor one gap between two flips it.
+bool Engine::machine_is_busy(uint64_t now, const CpuTimes& cpu) {
+    constexpr uint64_t kLoadMs = 10000;
+    if (!cpu.total) {
+        load_.clear();
+        return true;
+    }
+    if (!load_.empty() && (cpu.total < load_.back().cpu.total || cpu.busy < load_.back().cpu.busy)) load_.clear();
+    load_.push_back({now, cpu});
+    while (load_.size() > 2 && now - load_[1].t >= kLoadMs) load_.pop_front();
+    if (cfg_.min_load_percent <= 0.0) return true;
+    const uint64_t total = cpu.total - load_.front().cpu.total;
+    return total && 100.0 * (double)(cpu.busy - load_.front().cpu.busy) / (double)total >= cfg_.min_load_percent;
+}
+
 std::vector<Action> Engine::update(uint64_t now, const std::vector<ProcInfo>& procs, uint32_t foreground_pid,
-                                   uint32_t fullscreen_pid) {
+                                   uint32_t fullscreen_pid, const CpuTimes& cpu) {
     const uint64_t win_ms = (uint64_t)cfg_.window_seconds * 1000;
 
     for (const ProcInfo& p : procs) {
@@ -62,6 +101,8 @@ std::vector<Action> Engine::update(uint64_t now, const std::vector<ProcInfo>& pr
             t.create_time = p.create_time;
         }
         t.name = p.name;
+        t.app = p.app;
+        t.parent = p.parent;
         t.system = p.system;
         t.critical = p.critical;
         t.last_seen = now;
@@ -94,6 +135,8 @@ std::vector<Action> Engine::update(uint64_t now, const std::vector<ProcInfo>& pr
             procs_.erase(quiet[i].second);
     }
 
+    const bool busy = machine_is_busy(now, cpu);
+
     std::vector<Action> out;
     if (!cfg_.enabled) return out;
 
@@ -101,6 +144,7 @@ std::vector<Action> Engine::update(uint64_t now, const std::vector<ProcInfo>& pr
     const uint64_t cooldown_ms = (uint64_t)cfg_.action_cooldown_seconds * 1000;
     const uint64_t grace_ms = (uint64_t)cfg_.startup_grace_seconds * 1000;
     const uint64_t calm_ms = (uint64_t)cfg_.restore_after_seconds * 1000;
+    const uint32_t front = cfg_.protect_foreground && foreground_pid ? app_root(foreground_pid) : 0;
 
     for (auto& kv : procs_) {
         Track& t = kv.second;
@@ -112,9 +156,9 @@ std::vector<Action> Engine::update(uint64_t now, const std::vector<ProcInfo>& pr
             continue;
         }
 
-        const bool foreground = cfg_.protect_foreground && foreground_pid && pid == foreground_pid;
+        const bool foreground = front && app_root(pid) == front;
 
-        // The window the user just clicked on gets its priority back at once -
+        // The program the user just switched to gets its priority back at once -
         // whatever it is doing, it is doing it for them.
         if (foreground && t.step > 0) {
             out.push_back({ActionKind::Restore, pid, t.name, t.step, 0, t.percent, t.system});
@@ -147,6 +191,7 @@ std::vector<Action> Engine::update(uint64_t now, const std::vector<ProcInfo>& pr
         if (span < min_hist_ms) continue;                 // not enough data to accuse anyone
         if (t.age_ms < grace_ms) continue;  // still in its startup burst
         if (foreground) continue;
+        if (!busy) continue;  // nobody is waiting for the cpu, a demotion would help no one
         if (t.percent < cfg_.demote_percent) continue;
         if (t.step >= max_steps_for(t) || !cooled) continue;
 

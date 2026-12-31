@@ -130,6 +130,10 @@ bool Sampler::sample(std::vector<ProcInfo>& out) {
 
         ProcInfo pi;
         pi.pid = (uint32_t)pid;
+        pi.parent = ppid > 0 ? (uint32_t)ppid : 0;
+        // Browsers rename their children ("Isolated Web Co"), the binary stays the same.
+        std::error_code ec;
+        pi.app = widen(std::filesystem::read_symlink(base + "/exe", ec).string());
         pi.name = widen(comm);
         pi.cpu_time = (utime + stime) * 10000000ull / (uint64_t)hz;  // 100 ns ticks, as on windows
         pi.create_time = boot ^ start;  // only ever compared for equality
@@ -144,6 +148,18 @@ bool Sampler::sample(std::vector<ProcInfo>& out) {
     }
     closedir(d);
     return !out.empty();
+}
+
+CpuTimes cpu_times() {
+    std::istringstream st(read_file("/proc/stat"));
+    std::string label;
+    // user nice system idle iowait irq softirq steal; guest time is part of user.
+    uint64_t v[8] = {};
+    if (!(st >> label) || label != "cpu") return {};
+    CpuTimes c;
+    for (int i = 0; i < 8 && st >> v[i]; ++i) c.total += v[i];
+    c.busy = c.total - v[3] - v[4];
+    return c;
 }
 
 namespace {

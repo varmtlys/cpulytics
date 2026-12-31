@@ -44,6 +44,8 @@ struct Sim {
     std::vector<ProcInfo> procs;
     uint64_t now = 0;
     int interval = 1000;
+    double load = -1;  // percent of the whole machine, negative = unknown
+    CpuTimes cpu;
 
     explicit Sim(const Config& c) : eng(c, kCpus) {}
 
@@ -61,11 +63,15 @@ struct Sim {
     std::vector<Action> tick(const std::vector<double>& percent, uint32_t fg = 0, uint32_t fs = 0,
                              bool auto_apply = true) {
         now += (uint64_t)interval;
+        if (load >= 0) {
+            cpu.total += 1000;
+            cpu.busy += (uint64_t)(load * 10.0);
+        }
         for (size_t i = 0; i < procs.size(); ++i) {
             procs[i].cpu_time += (uint64_t)(percent[i] / 100.0 * interval * kCpus * 10000.0);
             procs[i].age_ms += (uint64_t)interval;
         }
-        auto acts = eng.update(now, procs, fg, fs);
+        auto acts = eng.update(now, procs, fg, fs, cpu);
         if (auto_apply)
             for (const Action& a : acts) eng.applied(a.pid, a.to_step, kNormal);
         return acts;
@@ -167,6 +173,73 @@ void test_foreground_is_protected_and_restored_at_once() {
     CHECK(back.size() == 1);
     CHECK(back[0].kind == ActionKind::Restore);
     CHECK(back[0].to_step == 0);
+}
+
+// A browser: the window belongs to one process, the work happens in its children.
+void test_whole_foreground_program_is_protected() {
+    Sim s(base_config());
+    s.add(1000, L"browser.exe");
+    s.add(1001, L"browser.exe").parent = 1000;
+    s.add(1002, L"browser.exe").parent = 1001;
+    s.add(1003, L"compiler.exe").parent = 1000;  // started by it, but another program
+    s.add(1004, L"browser.exe");                 // a second, separate copy
+    s.add(1005, L"browser.exe", 7200000).parent = 1000;  // older than its "parent": a recycled pid
+    const std::vector<double> load = {0.0, 25.0, 25.0, 25.0, 25.0, 25.0};
+
+    auto stepped = [&s](uint32_t pid) {
+        for (const Usage& u : s.eng.top(10))
+            if (u.pid == pid) return u.step;
+        return -1;
+    };
+    // The window can belong to any process of the program.
+    s.run(30, load, 1001);
+    CHECK(stepped(1001) == 0 && stepped(1002) == 0);
+    CHECK(stepped(1003) == 2 && stepped(1004) == 2 && stepped(1005) == 2);
+
+    // In the background it is judged like everything else, and coming back to it
+    // gives all of it back at once.
+    s.run(30, load);
+    CHECK(stepped(1001) == 2 && stepped(1002) == 2);
+    s.tick(load, 1000);
+    CHECK(stepped(1001) == 0 && stepped(1002) == 0 && stepped(1003) == 2);
+}
+
+// Linux: one child is renamed, another hides its executable.
+void test_program_is_known_by_name_or_by_path() {
+    Sim s(base_config());
+    s.add(1000, L"browser").app = L"/opt/browser";
+    s.add(1001, L"Isolated Web Co").app = L"/opt/browser";
+    s.add(1002, L"browser");
+    s.add(1003, L"other");  // hides its path as well, which is no reason to match
+    for (size_t i = 1; i < s.procs.size(); ++i) s.procs[i].parent = 1000;
+    for (const Action& a : s.run(30, {0.0, 25.0, 25.0, 25.0}, 1000)) CHECK(a.pid == 1003);
+}
+
+void test_nothing_is_demoted_while_the_cpu_is_free() {
+    Config c = base_config();
+    c.min_load_percent = 50.0;
+    Sim s(c);
+    s.add(1000, L"hog.exe");
+    s.load = 30;
+    CHECK(s.run(40, {25.0}).empty());
+
+    // The history is already there, so a busy machine gets help within seconds.
+    s.load = 90;
+    auto acts = s.run(10, {25.0});
+    CHECK(!acts.empty() && acts[0].kind == ActionKind::Demote);
+    CHECK(s.eng.top(1)[0].step >= 1);
+
+    // A free cpu is no reason to give anything back early, that would only flap.
+    s.load = 30;
+    s.run(12, {25.0});
+    const int held = s.eng.top(1)[0].step;
+    CHECK(s.run(20, {25.0}).empty() && s.eng.top(1)[0].step == held);
+
+    c.min_load_percent = 0.0;  // the old behaviour
+    Sim always(c);
+    always.add(1000, L"hog.exe");
+    always.load = 30;
+    CHECK(!always.run(20, {25.0}).empty());
 }
 
 void test_fullscreen_app_is_immune_by_default() {
@@ -281,6 +354,9 @@ int main() {
     test_critical_and_whitelisted_are_untouchable();
     test_calm_process_gets_priority_back();
     test_foreground_is_protected_and_restored_at_once();
+    test_whole_foreground_program_is_protected();
+    test_program_is_known_by_name_or_by_path();
+    test_nothing_is_demoted_while_the_cpu_is_free();
     test_fullscreen_app_is_immune_by_default();
     test_fullscreen_app_can_be_demoted_when_allowed();
     test_lowering_the_cap_restores_immediately();

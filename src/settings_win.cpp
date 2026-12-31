@@ -16,7 +16,7 @@
 namespace cpulytics {
 namespace {
 
-constexpr int kRowH = 26;
+constexpr int kRowH = 25;
 constexpr int kLabelW = 170;
 constexpr int kCtrlW = 90;
 constexpr int kHintX = kLabelW + kCtrlW + 24;

@@ -125,10 +125,11 @@ bool spawn(Child& c) {
 }
 #endif
 
-// Samples until pred() says stop or the deadline passes. Returns the actions seen.
-std::vector<Action> pump(Engine& eng, sys::Sampler& sampler, const Config& cfg, int seconds,
-                         bool (*stop)(const std::vector<Action>&)) {
-    std::vector<Action> seen;
+// Samples until this very process gets an action of this kind, false when the
+// deadline passes first. Other busy processes are acted on as well meanwhile, and
+// what happens to them must not end the wait.
+bool pump(Engine& eng, sys::Sampler& sampler, const Config& cfg, int seconds, uint32_t pid, ActionKind kind) {
+    bool seen = false;
     std::vector<ProcInfo> procs;
     const uint64_t deadline = now_ms() + (uint64_t)seconds * 1000;
     while (now_ms() < deadline) {
@@ -141,11 +142,11 @@ std::vector<Action> pump(Engine& eng, sys::Sampler& sampler, const Config& cfg, 
                 continue;
             }
             eng.applied(a.pid, a.to_step, orig);
-            seen.push_back(a);
+            if (a.pid == pid && a.kind == kind) seen = true;
         }
-        if (stop && stop(seen)) break;
+        if (seen) return true;
     }
-    return seen;
+    return false;
 }
 
 // The test drives the real engine over the real process table, so it can demote
@@ -153,18 +154,6 @@ std::vector<Action> pump(Engine& eng, sys::Sampler& sampler, const Config& cfg, 
 void restore_everything(Engine& eng) {
     for (const Held& h : eng.modified()) sys::apply_step(h.pid, h.orig_class, 0);
     eng.forget_all();
-}
-
-bool saw_demote(const std::vector<Action>& v) {
-    for (const Action& a : v)
-        if (a.kind == ActionKind::Demote) return true;
-    return false;
-}
-
-bool saw_restore(const std::vector<Action>& v) {
-    for (const Action& a : v)
-        if (a.kind == ActionKind::Restore) return true;
-    return false;
 }
 
 void test_sampler_sees_this_process() {
@@ -194,6 +183,54 @@ void test_sampler_sees_this_process() {
 #else
     CHECK(found_critical);
 #endif
+}
+
+void test_machine_load_is_read() {
+    const CpuTimes a = sys::cpu_times();
+    sleep_ms(500);
+    const CpuTimes b = sys::cpu_times();
+    CHECK(a.total > 0 && b.total > a.total);
+    CHECK(b.busy >= a.busy && b.busy - a.busy <= b.total - a.total);
+}
+
+// The child runs the same program and names us as its parent, which is all the
+// foreground protection needs to see a program as a whole.
+void test_child_is_seen_as_part_of_the_program() {
+    Child child;
+    if (!spawn(child)) return;
+    sys::Sampler s;
+    std::vector<ProcInfo> procs;
+    CHECK(s.sample(procs));
+    const ProcInfo *me = nullptr, *it = nullptr;
+    for (const ProcInfo& p : procs) {
+        if (p.pid == self_pid()) me = &p;
+        if (p.pid == child.pid()) it = &p;
+    }
+    CHECK(me && it);
+    if (!me || !it) return;
+    CHECK(it->parent == me->pid);
+    CHECK(it->name == me->name);
+    // A linux binary with capabilities, as this test is on ci, hides its path.
+    CHECK(it->app.empty() || it->app == me->app);
+    CHECK(me->age_ms >= it->age_ms);
+}
+
+void test_replace_file() {
+    const std::filesystem::path p = std::filesystem::temp_directory_path() /
+                                    ("cpulytics-test-" + std::to_string(self_pid()) + ".txt");
+    std::filesystem::path tmp = p;
+    tmp += ".tmp";
+    const auto content = [&p] {
+        std::ifstream in(p);
+        std::string s;
+        std::getline(in, s);
+        return s;
+    };
+    CHECK(replace_file(p, "first\n") && content() == "first");
+    CHECK(replace_file(p, "second\n") && content() == "second");
+    CHECK(!std::filesystem::exists(tmp));
+    CHECK(!replace_file(p / "no" / "such" / "folder", "x"));
+    std::filesystem::remove(p);
 }
 
 #ifdef _WIN32
@@ -380,11 +417,7 @@ void test_hog_is_demoted_then_restored() {
     Engine eng(cfg);
     sys::Sampler sampler;
 
-    auto acts = pump(eng, sampler, cfg, kBurnSeconds + 10, saw_demote);
-    bool demoted_child = false;
-    for (const Action& a : acts)
-        if (a.kind == ActionKind::Demote && a.pid == pid) demoted_child = true;
-    CHECK(demoted_child);
+    CHECK(pump(eng, sampler, cfg, kBurnSeconds + 10, pid, ActionKind::Demote));
     CHECK(sys::priority_class(pid) == sys::class_for_step(orig, 1));
     CHECK(eng.modified().size() >= 1);
 
@@ -399,11 +432,7 @@ void test_hog_is_demoted_then_restored() {
 
     // The child stops burning by itself; the window average decays and the
     // priority has to come back on its own.
-    auto back = pump(eng, sampler, cfg, kBurnSeconds + 25, saw_restore);
-    bool restored_child = false;
-    for (const Action& a : back)
-        if (a.kind == ActionKind::Restore && a.pid == pid) restored_child = true;
-    CHECK(restored_child);
+    CHECK(pump(eng, sampler, cfg, kBurnSeconds + 25, pid, ActionKind::Restore));
     CHECK(sys::priority_class(pid) == orig);
     for (const Held& h : eng.modified()) CHECK(h.pid != pid);  // the child is not held any more
     restore_everything(eng);
@@ -445,6 +474,9 @@ int main(int argc, char** argv) {
     }
 
     test_sampler_sees_this_process();
+    test_machine_load_is_read();
+    test_child_is_seen_as_part_of_the_program();
+    test_replace_file();
     test_level_ladder_everywhere();
     test_every_string_is_translated();
     test_efficiency_core_detection();

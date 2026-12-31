@@ -2,6 +2,7 @@
 
 #include <ctime>
 #include <filesystem>
+#include <utility>
 
 #include "i18n.h"
 #include "util.h"
@@ -54,6 +55,19 @@ namespace {
 // What is held demoted right now, so that a crash or a kill does not leave
 // processes stuck at a lowered priority until the next reboot.
 std::filesystem::path state_path() { return Core::dir() / "state.txt"; }
+
+// The name of a level in the language of the interface. The log keeps the english
+// one, and a nice value needs no translation.
+std::wstring level_label(uint32_t level) {
+    const std::wstring name = sys::class_name(level);
+    const std::pair<const wchar_t*, Str> known[] = {
+        {L"idle", S_LEVEL_IDLE},         {L"below normal", S_LEVEL_BELOW}, {L"normal", S_LEVEL_NORMAL},
+        {L"above normal", S_LEVEL_ABOVE}, {L"high", S_LEVEL_HIGH},         {L"background", S_LEVEL_BACKGROUND},
+    };
+    for (const auto& k : known)
+        if (name == k.first) return tr(k.second);
+    return name;
+}
 
 }  // namespace
 
@@ -119,9 +133,10 @@ void Core::save_state() {
         std::filesystem::remove(p, ec);
         return;
     }
-    std::ofstream out(p, std::ios::trunc);
-    if (!out) return;
-    for (const Held& h : held) out << h.pid << " " << h.create_time << " " << h.orig_class << "\n";
+    std::string text;
+    for (const Held& h : held)
+        text += std::to_string(h.pid) + " " + std::to_string(h.create_time) + " " + std::to_string(h.orig_class) + "\n";
+    if (!replace_file(p, text)) log_.write(L"could not write state.txt");
 }
 
 // Runs once at startup: whatever the previous instance was still holding when it
@@ -181,15 +196,16 @@ void Core::apply_action(const Action& a, std::wstring& summary, int& count) {
                sys::class_name(from) + L" -> " + sys::class_name(to) + L" at " + pct + L"% avg");
     if (++count <= 3) {
         summary += a.name;
-        summary += demote ? L" -> " : L" back to ";
-        summary += sys::class_name(to);
+        summary += L" \u2192 ";
+        summary += level_label(to);
         summary += L"\n";
     }
 }
 
 bool Core::tick(Notice& notice) {
     if (!sampler_.sample(procs_)) return false;
-    const auto actions = engine_->update(now_ms(), procs_, sys::foreground_pid(), sys::fullscreen_pid());
+    const auto actions = engine_->update(now_ms(), procs_, sys::foreground_pid(), sys::fullscreen_pid(),
+                                         sys::cpu_times());
 
     std::wstring summary;
     int count = 0, demotions = 0;

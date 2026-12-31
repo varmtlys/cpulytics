@@ -7,6 +7,8 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <libproc.h>
 #include <mach-o/dyld.h>
+#include <mach/mach_host.h>
+#include <mach/mach_init.h>
 #include <mach/mach_time.h>
 #include <sys/proc_info.h>
 #include <sys/resource.h>
@@ -84,6 +86,14 @@ bool Sampler::sample(std::vector<ProcInfo>& out) {
 
         ProcInfo pi;
         pi.pid = (uint32_t)pid;
+        pi.parent = info.pbsd.pbi_ppid;
+        // Helpers have names and bundles of their own, inside the bundle of the app.
+        char path[PROC_PIDPATHINFO_MAXSIZE] = {};
+        if (proc_pidpath(pid, path, sizeof(path)) > 0) {
+            const std::string full = path;
+            const size_t app = full.find(".app/");
+            pi.app = widen(app == std::string::npos ? full : full.substr(0, app));
+        }
         pi.name = widen(name);
         pi.cpu_time = ns / 100;  // 100 ns ticks, as on windows
         pi.create_time = start_us;
@@ -94,6 +104,17 @@ bool Sampler::sample(std::vector<ProcInfo>& out) {
         out.push_back(std::move(pi));
     }
     return !out.empty();
+}
+
+CpuTimes cpu_times() {
+    static const host_t host = mach_host_self();  // a port, one is enough
+    host_cpu_load_info_data_t info{};
+    mach_msg_type_number_t count = HOST_CPU_LOAD_INFO_COUNT;
+    if (host_statistics(host, HOST_CPU_LOAD_INFO, (host_info_t)&info, &count) != KERN_SUCCESS) return {};
+    CpuTimes c;
+    for (const natural_t t : info.cpu_ticks) c.total += t;
+    c.busy = c.total - info.cpu_ticks[CPU_STATE_IDLE];
+    return c;
 }
 
 namespace {
