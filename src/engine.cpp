@@ -55,12 +55,17 @@ double Engine::window_percent(const Track& t) const {
 // Only the same program counts: a terminal is the parent of every build started in
 // it, and the desktop shell of nearly everything.
 uint32_t Engine::app_root(uint32_t pid) const {
+    // Either sign is enough: some children are renamed, others are sandboxed and
+    // do not let anyone see their executable.
+    const auto same_program = [](const Track& a, const Track& b) {
+        return a.name == b.name || (!a.app.empty() && a.app == b.app);
+    };
     auto it = procs_.find(pid);
     if (it == procs_.end()) return 0;
     for (int depth = 0; depth < 32; ++depth) {  // recycled pids could form a loop
         auto up = procs_.find(it->second.parent);
         // A parent younger than its child is another process with a recycled pid.
-        if (up == procs_.end() || up == it || up->second.app != it->second.app ||
+        if (up == procs_.end() || up == it || !same_program(up->second, it->second) ||
             up->second.age_ms < it->second.age_ms)
             break;
         it = up;
@@ -96,7 +101,7 @@ std::vector<Action> Engine::update(uint64_t now, const std::vector<ProcInfo>& pr
             t.create_time = p.create_time;
         }
         t.name = p.name;
-        t.app = p.app.empty() ? p.name : p.app;
+        t.app = p.app;
         t.parent = p.parent;
         t.system = p.system;
         t.critical = p.critical;

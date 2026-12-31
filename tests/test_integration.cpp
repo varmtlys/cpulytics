@@ -209,7 +209,9 @@ void test_child_is_seen_as_part_of_the_program() {
     CHECK(me && it);
     if (!me || !it) return;
     CHECK(it->parent == me->pid);
-    CHECK(it->name == me->name && it->app == me->app);
+    CHECK(it->name == me->name);
+    // A linux binary with capabilities, as this test is on ci, hides its path.
+    CHECK(it->app.empty() || it->app == me->app);
     CHECK(me->age_ms >= it->age_ms);
 }
 

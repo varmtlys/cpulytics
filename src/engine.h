@@ -19,7 +19,7 @@ struct ProcInfo {
     uint64_t age_ms = 0;       // time since the process was created
     std::wstring name;         // executable name
     uint32_t parent = 0;       // pid that started it, possibly long gone and reused
-    std::wstring app;          // program it is part of, when the name does not tell; empty = name
+    std::wstring app;          // program it is part of, where the name may not tell; empty = unknown
     bool critical = false;     // never touched at all
     bool system = false;       // touched gently: at most system_max_steps
 };

@@ -204,6 +204,17 @@ void test_whole_foreground_program_is_protected() {
     CHECK(stepped(1001) == 0 && stepped(1002) == 0 && stepped(1003) == 2);
 }
 
+// Linux: one child is renamed, another hides its executable.
+void test_program_is_known_by_name_or_by_path() {
+    Sim s(base_config());
+    s.add(1000, L"browser").app = L"/opt/browser";
+    s.add(1001, L"Isolated Web Co").app = L"/opt/browser";
+    s.add(1002, L"browser");
+    s.add(1003, L"other");  // hides its path as well, which is no reason to match
+    for (size_t i = 1; i < s.procs.size(); ++i) s.procs[i].parent = 1000;
+    for (const Action& a : s.run(30, {0.0, 25.0, 25.0, 25.0}, 1000)) CHECK(a.pid == 1003);
+}
+
 void test_nothing_is_demoted_while_the_cpu_is_free() {
     Config c = base_config();
     c.min_load_percent = 50.0;
@@ -344,6 +355,7 @@ int main() {
     test_calm_process_gets_priority_back();
     test_foreground_is_protected_and_restored_at_once();
     test_whole_foreground_program_is_protected();
+    test_program_is_known_by_name_or_by_path();
     test_nothing_is_demoted_while_the_cpu_is_free();
     test_fullscreen_app_is_immune_by_default();
     test_fullscreen_app_can_be_demoted_when_allowed();
